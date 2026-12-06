@@ -26,7 +26,7 @@ async function setup(t) {
     const codex = { other: { keep: true }, tokens: { access_token: jwt({ exp: time / 1000 + 3600 }), refresh_token: 'codex-refresh', id_token: jwt({ email: 'active@example.com' }), account_id: 'test-account' } };
     await fs.writeFile(claudeFile, JSON.stringify(claude)); await fs.writeFile(codexFile, JSON.stringify(codex));
     return { claude, codex, claudeFile, codexFile, options: {
-        home: dir, env: { ULANZI_CLAUDE_CREDENTIALS: claudeFile, ULANZI_CODEX_CREDENTIALS: codexFile }, now: () => time
+        home: dir, env: { ULANZI_CLAUDE_CREDENTIALS: claudeFile, ULANZI_CODEX_CREDENTIALS: codexFile }, now: () => time, keychain: null
     } };
 }
 const json = data => new Response(JSON.stringify(data), { status: 200 });
@@ -636,6 +636,43 @@ test('403 and 429 are not refreshed/retried and missing credentials make no requ
     assert.equal(result.providers.claude.error, 'rate_limited'); assert.equal(result.providers.codex.error, 'auth_denied');
     await fs.unlink(data.codexFile); await fs.unlink(data.claudeFile);
     const missing = await client(); assert.equal(calls, 2); assert.equal(missing.providers.codex.error, 'auth_missing');
+});
+test('macOS keychain credentials are used and refreshed in place when the CLI file is absent', async t => {
+    const data = await setup(t);
+    await fs.unlink(data.claudeFile);
+    const keychain = { raw: JSON.stringify({ claudeAiOauth: { accessToken: 'stale-access', refreshToken: 'stale-refresh', expiresAt: time, scopes: ['keep'] } }) };
+    keychain.read = async () => keychain.raw;
+    keychain.write = async raw => { keychain.raw = raw; };
+    const fetchImpl = async (url, options) => {
+        if (url.endsWith('/oauth/token')) {
+            assert.equal(new URLSearchParams(options.body).get('refresh_token'), 'stale-refresh');
+            return json({ access_token: 'keychain-access', refresh_token: 'keychain-refresh', expires_in: 3600 });
+        }
+        assert.equal(options.headers.Authorization, 'Bearer keychain-access');
+        return json(url.includes('anthropic') ? claudeUsage : codexUsage);
+    };
+    const result = await createUsageClient({ home: data.options.home, env: {}, now: () => time, keychain, fetchImpl })();
+    assert.equal(result.providers.claude.accounts[0].limits.five_hour.remaining_percent, 73);
+    const stored = JSON.parse(keychain.raw).claudeAiOauth;
+    assert.equal(stored.accessToken, 'keychain-access');
+    assert.equal(stored.refreshToken, 'keychain-refresh');
+    assert.equal(stored.expiresAt, time + 3600000);
+    assert.deepEqual(stored.scopes, ['keep']);
+    assert.ok(!JSON.stringify(result).includes('keychain-access'));
+});
+test('keychain read or write failures surface as credential errors', async t => {
+    const data = await setup(t);
+    await fs.unlink(data.claudeFile);
+    const denied = async () => { throw new Error('keychain denied'); };
+    const fetchImpl = async url => json(url.includes('anthropic') ? claudeUsage : codexUsage);
+    const unreadable = await createUsageClient({ home: data.options.home, env: {}, now: () => time, fetchImpl,
+        keychain: { read: denied, write: denied } })();
+    assert.equal(unreadable.providers.claude.error, 'auth_missing');
+    const keychain = { raw: JSON.stringify({ claudeAiOauth: { accessToken: 'stale-access', refreshToken: 'stale-refresh', expiresAt: time } }) };
+    keychain.read = async () => keychain.raw; keychain.write = denied;
+    const unwritable = await createUsageClient({ home: data.options.home, env: {}, now: () => time, keychain,
+        fetchImpl: async url => url.endsWith('/oauth/token') ? json({ access_token: 'new-access', refresh_token: 'new-refresh' }) : json(claudeUsage) })();
+    assert.equal(unwritable.providers.claude.error, 'credential_write_failed');
 });
 test('concurrent CLI credential change is preserved during token refresh', async t => {
     const data = await setup(t);

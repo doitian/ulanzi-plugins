@@ -3,6 +3,8 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { randomUUID } = require('node:crypto');
 const sqlite = require('./sqlite.cjs');
 
@@ -170,12 +172,8 @@ function kimiCodeLimits(data, now = Date.now) {
     return limits;
 }
 async function readCredential(file) {
-    try {
-        const raw = await fs.readFile(file, 'utf8');
-        const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
-        if (!object(data)) throw new Error();
-        return { raw, data };
-    } catch (_) { throw new UsageError('auth_missing'); }
+    try { return parseCredential(await fs.readFile(file, 'utf8')); }
+    catch (error) { throw error instanceof UsageError ? error : new UsageError('auth_missing'); }
 }
 async function writeCredential(file, expectedRaw, data) {
     const temporary = path.join(path.dirname(file), '.' + path.basename(file) + '.' + randomUUID() + '.tmp');
@@ -192,12 +190,69 @@ async function writeCredential(file, expectedRaw, data) {
     } finally { await fs.unlink(temporary).catch(() => {}); }
 }
 
-function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl = fetch, now = Date.now } = {}) {
+function parseCredential(raw) {
+    try {
+        const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
+        if (!object(data)) throw new Error();
+        return { raw, data };
+    } catch (_) { throw new UsageError('auth_missing'); }
+}
+
+// Claude Code stores OAuth credentials in the login keychain on macOS instead
+// of ~/.claude/.credentials.json, so a file-only lookup misses a valid login.
+const CLAUDE_KEYCHAIN_SERVICE = 'Claude Code-credentials';
+
+function createKeychain(env) {
+    const run = promisify(execFile);
+    const options = { timeout: 20000, maxBuffer: 1 << 20 };
+    return {
+        async read() {
+            const { stdout } = await run('security', ['find-generic-password', '-s', CLAUDE_KEYCHAIN_SERVICE, '-w'], options);
+            return stdout.trim();
+        },
+        async write(raw) {
+            const account = env.USER || env.LOGNAME || os.userInfo().username;
+            await run('security', ['add-generic-password', '-U', '-s', CLAUDE_KEYCHAIN_SERVICE, '-a', account, '-w', raw], options);
+        }
+    };
+}
+
+async function readKeychain(keychain) {
+    try { return parseCredential(await keychain.read()); }
+    catch (error) { throw error instanceof UsageError ? error : new UsageError('auth_missing'); }
+}
+
+async function writeKeychain(keychain, expectedRaw, data) {
+    try {
+        if (await keychain.read() !== expectedRaw) throw new UsageError('credentials_changed');
+        await keychain.write(JSON.stringify(data));
+    } catch (error) {
+        if (error instanceof UsageError) throw error;
+        throw new UsageError('credential_write_failed');
+    }
+}
+
+function fileStore(file) {
+    return { read: () => readCredential(file), write: (expectedRaw, data) => writeCredential(file, expectedRaw, data) };
+}
+
+function keychainStore(keychain) {
+    return { read: () => readKeychain(keychain), write: (expectedRaw, data) => writeKeychain(keychain, expectedRaw, data) };
+}
+
+function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl = fetch, now = Date.now, keychain = process.platform === 'darwin' ? createKeychain(env) : null } = {}) {
     const sqliteContext = { env, cache: {} };
     const files = {
         claude: env.ULANZI_CLAUDE_CREDENTIALS || path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), '.credentials.json'),
         codex: env.ULANZI_CODEX_CREDENTIALS || path.join(env.CODEX_HOME || path.join(home, '.codex'), 'auth.json')
     };
+    async function claudeStore() {
+        if (keychain && !env.ULANZI_CLAUDE_CREDENTIALS) {
+            try { await fs.access(files.claude); }
+            catch (_) { return keychainStore(keychain); }
+        }
+        return fileStore(files.claude);
+    }
     async function request(url, options) {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 20000);
@@ -228,14 +283,14 @@ function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl =
     async function provider(name) {
         try {
             const config = PROVIDERS[name];
-            const file = files[name];
-            let credential = await readCredential(file);
+            const store = name === 'claude' ? await claudeStore() : fileStore(files[name]);
+            let credential = await store.read();
             const tokens = () => name === 'claude' ? credential.data.claudeAiOauth : credential.data.tokens;
             const accessToken = () => name === 'claude' ? tokens()?.accessToken : tokens()?.access_token;
             if (typeof accessToken() !== 'string' || !accessToken()) throw new UsageError('auth_missing');
             async function refresh() {
                 // Re-read before rotating: another CLI may already have refreshed.
-                const latest = await readCredential(file);
+                const latest = await store.read();
                 if (latest.raw !== credential.raw) { credential = latest; return; }
                 const refreshToken = name === 'claude' ? tokens().refreshToken : tokens().refresh_token;
                 if (typeof refreshToken !== 'string' || !refreshToken) throw new UsageError('auth_denied');
@@ -254,8 +309,8 @@ function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl =
                     if (typeof result.id_token === 'string' && result.id_token) tokens().id_token = result.id_token;
                     credential.data.last_refresh = new Date(now()).toISOString();
                 }
-                await writeCredential(file, credential.raw, credential.data);
-                credential = await readCredential(file);
+                await store.write(credential.raw, credential.data);
+                credential = await store.read();
             }
             const expires = name === 'claude' ? tokens().expiresAt : jwtClaims(accessToken()).exp * 1000;
             let refreshed = false;

@@ -193,10 +193,13 @@ from $12, yellow from $6, otherwise red. Negative balances display as zero.
 
 Credential files default to `~/.codex/auth.json`,
 `~/.claude/.credentials.json`, `~/.grok/auth.json`, and `~/.kimi/credentials/kimi-code.json` (`~` is your user directory, including on Windows).
+On macOS, when `~/.claude/.credentials.json` is absent, Claude credentials are
+read from the login keychain (`Claude Code-credentials`), where Claude Code
+stores them, and refreshed tokens are written back there.
 `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, and `KIMI_SHARE_DIR` are respected. Set
 `ULANZI_CODEX_CREDENTIALS`, `ULANZI_CLAUDE_CREDENTIALS`, `ULANZI_GROK_CREDENTIALS`, or `ULANZI_KIMI_CODE_CREDENTIALS` in the helper environment
-to override the exact file path. This version supports file credentials;
-OS-keychain-only logins are not supported. Existing account-email settings act
+to override the exact file path; `ULANZI_CLAUDE_CREDENTIALS` also disables the
+keychain fallback. Existing account-email settings act
 as an optional match against the active Codex account, not an account switch.
 Claude does not report an email, so its single active account is used.
 
@@ -207,7 +210,8 @@ User-Agent) and the Codex `rate_limit_reset_credits` count; when Codex reports a
 `/backend-api/wham/rate-limit-reset-credits` adds their expiries. Redemption IDs are
 never kept. Near-expiry access tokens are
 refreshed using the CLI refresh token. Rotated credentials are saved by atomic
-file replacement, preserving unrelated fields and checking for intervening CLI
+file replacement (or a keychain update for macOS Claude logins), preserving
+unrelated fields and checking for intervening CLI
 changes before replacement. A usage HTTP 401 triggers one token refresh and
 retry; HTTP 403 and 429 are not retried immediately. Credentials stay in the
 helper and never enter widget settings, local HTTP responses, or logs
