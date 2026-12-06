@@ -1,12 +1,10 @@
 [vars]
-plugins_dir = '{{env.APPDATA}}\Ulanzi\UlanziDeck\Plugins'
+plugins_dir = '''{% if os() == "windows" %}{{env.APPDATA}}\Ulanzi\UlanziDeck\Plugins{% else %}{{env.HOME}}/Library/Application Support/Ulanzi/UlanziDeck/Plugins{% endif %}'''
 
 [tasks."install:js"]
 description = "Install me.iany.js.ulanziPlugin into UlanziDeck Plugins folder"
-shell = "pwsh -NoProfile -Command"
-run = '''
-& './scripts/install-js.ps1' -PluginsDirectory '{{vars.plugins_dir}}'
-'''
+run = 'sh ./scripts/install-js.sh "{{vars.plugins_dir}}"'
+run_windows = 'pwsh -NoProfile -File ./scripts/install-js.ps1 -PluginsDirectory "{{vars.plugins_dir}}"'
 
 [tasks.install]
 description = "Install all plugins into UlanziDeck Plugins folder"

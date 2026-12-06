@@ -53,9 +53,9 @@ inspectors remain HTML.
 
 1. Install Node.js 18+ and sign in with your provider's CLI (`codex login`,
    `grok login`, or `/login` inside Claude Code or Kimi CLI). The helper uses the active CLI account only.
-2. Run `mise run install` on Windows, then restart Ulanzi Studio. The host starts
-   the plugin and its shared server automatically. Installation removes the old
-   Windows Startup shortcut and stops the legacy standalone server. No sign-in
+2. Run `mise run install` (Windows or macOS), then restart Ulanzi Studio. The host
+   starts the plugin and its shared server automatically. Installation removes the
+   old Windows Startup shortcut and stops the legacy standalone server. No sign-in
    registration or separate manual server launch is required.
 
    Node.js 18+ and npm are needed to prepare the plugin's pinned `ws` and

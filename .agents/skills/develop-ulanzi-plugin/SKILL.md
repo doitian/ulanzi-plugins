@@ -14,7 +14,7 @@ Reference plugin in this repo: `me.iany.js.ulanziPlugin/` — a single plugin ho
 ```
 ulanzi-plugins/
 ├── mise.toml                      # install / bridge tasks
-├── scripts/install-js.ps1         # deps + copy into %APPDATA%\Ulanzi\UlanziDeck\Plugins
+├── scripts/install-js.{sh,ps1}    # deps + copy into the UlanziDeck Plugins folder
 ├── tests/*.test.cjs               # node --test
 └── me.iany.js.ulanziPlugin/
     ├── manifest.json
@@ -345,12 +345,12 @@ Windows: append flags to the shortcut Target. macOS: `open /Applications/Ulanzi\
 
 ## 14. Installation / Packaging
 
-`mise run install` → `scripts/install-js.ps1`, which:
+`mise run install` → `scripts/install-js.sh` on macOS or `scripts/install-js.ps1` on Windows, which:
 
 1. requires Node 18+ on PATH,
 2. runs `npm install --omit=dev --ignore-scripts` in the plugin folder when `@napi-rs/canvas`/`ws` aren't resolvable,
-3. kills only this plugin's `node.exe` processes so native `.node` files can be replaced,
-4. removes and re-copies the folder into `%APPDATA%\Ulanzi\UlanziDeck\Plugins\`.
+3. kills only this plugin's Node processes so native `.node` files can be replaced,
+4. removes and re-copies the folder into `%APPDATA%\Ulanzi\UlanziDeck\Plugins\` (Windows) or `~/Library/Application Support/Ulanzi/UlanziDeck/Plugins` (macOS).
 
 `node_modules/` ships with the plugin; `@napi-rs/canvas` is native, so it must match the destination OS/arch. Restart UlanziStudio afterwards.
 

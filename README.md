@@ -19,8 +19,7 @@ documented in [`me.iany.js.ulanziPlugin/README.md`](me.iany.js.ulanziPlugin/READ
 - Ulanzi Studio 2.1.0 or newer
 - Node.js 18 or newer, with npm
 - [mise](https://mise.jdx.dev/) to run the tasks below
-- Windows 10 or newer for the installer and the Sound Controls; the manifest also
-  declares macOS support
+- Windows 10 or newer, or macOS, for the installer; Sound Controls are Windows only
 
 ## Install
 
@@ -29,7 +28,8 @@ mise run install      # every plugin
 mise run install:js   # only me.iany.js.ulanziPlugin
 ```
 
-The installer copies the plugin into `%APPDATA%\Ulanzi\UlanziDeck\Plugins` and
+The installer copies the plugin into `%APPDATA%\Ulanzi\UlanziDeck\Plugins` on
+Windows or `~/Library/Application Support/Ulanzi/UlanziDeck/Plugins` on macOS, and
 prepares its pinned `ws` and `@napi-rs/canvas` dependencies. Canvas ships native
 binaries, so they must match the destination OS and architecture. Restart Ulanzi
 Studio afterwards.
