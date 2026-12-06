@@ -23,6 +23,6 @@ test('service log appends timestamped events and caps the file size', () => {
 });
 
 test('service log swallows filesystem failures', () => {
-    const log = createServiceLog({ file: 'Z:\\missing\\drive\\service.log' });
+    const log = createServiceLog({ file: path.join(os.tmpdir(), 'ulanzi-missing-' + process.pid + '-' + Date.now(), 'service.log') });
     log('start');
 });
