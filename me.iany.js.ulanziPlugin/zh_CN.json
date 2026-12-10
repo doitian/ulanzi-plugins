@@ -29,6 +29,10 @@
     {
       "Name": "声音配置",
       "Tooltip": "激活 SoundSwitch 配置文件"
+    },
+    {
+      "Name": "Amphetamine",
+      "Tooltip": "切换 Amphetamine 会话并显示咖啡杯状态"
     }
   ],
   "Localization": {
@@ -88,6 +92,8 @@
     "Device aliases": "设备别名",
     "Add alias": "添加别名",
     "Pick a device...": "选择设备...",
-    "Shows a shorter name on every Sound key. The list is shared by all SoundSwitch actions, so devices are renamed once.": "在所有声音按键上显示更短的名称。该列表由所有 SoundSwitch 操作共享，只需重命名一次。"
+    "Shows a shorter name on every Sound key. The list is shared by all SoundSwitch actions, so devices are renamed once.": "在所有声音按键上显示更短的名称。该列表由所有 SoundSwitch 操作共享，只需重命名一次。",
+    "Shows a shorter prefix on the key ahead of the session time.": "在按键上显示会话时间前的简短前缀。",
+    "Press to start or end an Amphetamine session. New sessions use Amphetamine's default duration, and macOS asks once for permission to control Amphetamine.": "按下以开始或结束 Amphetamine 会话。新会话使用 Amphetamine 的默认时长，macOS 会请求一次控制 Amphetamine 的权限。"
   }
 }

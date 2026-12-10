@@ -5,8 +5,9 @@ const { createAliyunUsageRoute } = require('./aliyun-usage.cjs');
 const { createOptionsStore } = require('./usage-options.cjs');
 const { createAgentsRoute } = require('./agent-status.cjs');
 const { createSoundSwitchRoutes } = require('./sound-switch.cjs');
+const { createAmphetamineRoutes } = require('./amphetamine.cjs');
 
-function createRoutes({ getInstances = () => [], optionsStore = createOptionsStore(), usageRoute = createUsageRoute({ optionsStore }), aliyunRoute = createAliyunUsageRoute({ optionsStore }), agentsRoute = createAgentsRoute(), soundSwitch = createSoundSwitchRoutes() } = {}) {
+function createRoutes({ getInstances = () => [], optionsStore = createOptionsStore(), usageRoute = createUsageRoute({ optionsStore }), aliyunRoute = createAliyunUsageRoute({ optionsStore }), agentsRoute = createAgentsRoute(), soundSwitch = createSoundSwitchRoutes(), amphetamine = createAmphetamineRoutes() } = {}) {
     return new Map([
         ['/health', async () => ({ service: 'me.iany.ulanzistudio.js.bridge' })],
         ['/usage/fetch', () => ({ instances: getInstances() })],
@@ -21,12 +22,14 @@ function createRoutes({ getInstances = () => [], optionsStore = createOptionsSto
         ['/sound-switch/profiles', soundSwitch.profiles],
         ['/sound-switch/aliases', soundSwitch.aliases],
         ['/sound-switch/aliases/save', soundSwitch.setAliases],
-        ['/sound-switch/run', soundSwitch.run]
+        ['/sound-switch/run', soundSwitch.run],
+        ['/amphetamine/status', amphetamine.status],
+        ['/amphetamine/toggle', amphetamine.toggle]
         // Register other widget route factories here, on the same server.
     ]);
 }
 
-const POST_PATHS = new Set(['/usage/refresh', '/usage/aliyun', '/usage/options/save', '/sound-switch/aliases/save', '/sound-switch/run']);
+const POST_PATHS = new Set(['/usage/refresh', '/usage/aliyun', '/usage/options/save', '/sound-switch/aliases/save', '/sound-switch/run', '/amphetamine/toggle']);
 
 function readBody(req, limit = 1 << 20) {
     return new Promise((resolve, reject) => {

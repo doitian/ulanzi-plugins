@@ -1,4 +1,4 @@
-/* global $UD, ClashTrafficWidget, AiUsageWidget, AgentStatusWidget, SoundSwitchPlaybackWidget, SoundSwitchRecordingWidget, SoundSwitchMuteWidget, SoundSwitchProfileWidget */
+/* global $UD, ClashTrafficWidget, AiUsageWidget, AgentStatusWidget, SoundSwitchPlaybackWidget, SoundSwitchRecordingWidget, SoundSwitchMuteWidget, SoundSwitchProfileWidget, AmphetamineWidget */
 
 const PLUGIN_UUID = 'me.iany.ulanzistudio.js';
 const WIDGETS = {
@@ -8,7 +8,8 @@ const WIDGETS = {
     'me.iany.ulanzistudio.js.soundSwitchPlayback': SoundSwitchPlaybackWidget,
     'me.iany.ulanzistudio.js.soundSwitchRecording': SoundSwitchRecordingWidget,
     'me.iany.ulanzistudio.js.soundSwitchMute': SoundSwitchMuteWidget,
-    'me.iany.ulanzistudio.js.soundSwitchProfile': SoundSwitchProfileWidget
+    'me.iany.ulanzistudio.js.soundSwitchProfile': SoundSwitchProfileWidget,
+    'me.iany.ulanzistudio.js.amphetamine': AmphetamineWidget
 };
 const INSTANCES = {};
 

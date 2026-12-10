@@ -29,6 +29,10 @@
     {
       "Name": "Sound Profile",
       "Tooltip": "Activate a SoundSwitch profile"
+    },
+    {
+      "Name": "Amphetamine",
+      "Tooltip": "Toggle an Amphetamine session and show its coffee cup status"
     }
   ],
   "Localization": {
@@ -88,6 +92,8 @@
     "Device aliases": "Device aliases",
     "Add alias": "Add alias",
     "Pick a device...": "Pick a device...",
-    "Shows a shorter name on every Sound key. The list is shared by all SoundSwitch actions, so devices are renamed once.": "Shows a shorter name on every Sound key. The list is shared by all SoundSwitch actions, so devices are renamed once."
+    "Shows a shorter name on every Sound key. The list is shared by all SoundSwitch actions, so devices are renamed once.": "Shows a shorter name on every Sound key. The list is shared by all SoundSwitch actions, so devices are renamed once.",
+    "Shows a shorter prefix on the key ahead of the session time.": "Shows a shorter prefix on the key ahead of the session time.",
+    "Press to start or end an Amphetamine session. New sessions use Amphetamine's default duration, and macOS asks once for permission to control Amphetamine.": "Press to start or end an Amphetamine session. New sessions use Amphetamine's default duration, and macOS asks once for permission to control Amphetamine."
   }
 }

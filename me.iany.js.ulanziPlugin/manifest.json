@@ -150,6 +150,25 @@
         "Keypad"
       ],
       "Devices": []
+    },
+    {
+      "Name": "Amphetamine",
+      "Icon": "resources/amphetamine/active.png",
+      "PropertyInspectorPath": "property-inspector/amphetamine/inspector.html",
+      "state": 0,
+      "States": [
+        {
+          "Name": "Amphetamine",
+          "Image": "resources/amphetamine/active.png"
+        }
+      ],
+      "Tooltip": "Toggle an Amphetamine session and show its coffee cup status",
+      "UUID": "me.iany.ulanzistudio.js.amphetamine",
+      "DisableAutomaticStates": true,
+      "Controllers": [
+        "Keypad"
+      ],
+      "Devices": []
     }
   ],
   "OS": [

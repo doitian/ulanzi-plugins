@@ -10,6 +10,7 @@ widgets behind a single shared Node service.
 | **AI Usage** | Remaining Claude, Codex, xAI (Grok), Kimi Code, and Moonshot usage, plus Aliyun savings plan balances |
 | **Agent Status** | Coding-agent session counts by state, read from `agent-berth` |
 | **Sound Controls** | Playback/recording device switching, mic mute, and SoundSwitch profiles (Windows only) |
+| **Amphetamine** | Amphetamine session toggle with the coffee cup status on the key (macOS only) |
 
 Configuration, credential resolution, and the bridge's local HTTP API are
 documented in [`me.iany.js.ulanziPlugin/README.md`](me.iany.js.ulanziPlugin/README.md).
@@ -20,6 +21,7 @@ documented in [`me.iany.js.ulanziPlugin/README.md`](me.iany.js.ulanziPlugin/READ
 - Node.js 18 or newer, with npm
 - [mise](https://mise.jdx.dev/) to run the tasks below
 - Windows 10 or newer, or macOS, for the installer; Sound Controls are Windows only
+  and Amphetamine is macOS only
 
 ## Install
 

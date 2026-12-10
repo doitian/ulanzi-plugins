@@ -1,8 +1,8 @@
 # iany's JS Widgets — Ulanzi Deck Plugin
 
 A collection of JavaScript widgets that share one Ulanzi Deck plugin service.
-Includes Clash Traffic, AI Usage, Agent Status, and SoundSwitch sound controls,
-with one shared service.
+Includes Clash Traffic, AI Usage, Agent Status, SoundSwitch sound controls, and
+an Amphetamine session key, with one shared service.
 
 ## Widgets
 
@@ -336,6 +336,37 @@ exist, **TIMEOUT** means the CLI did not answer in time, and **CLI
 ERROR**/**HELPER ERROR** mean the CLI or the plugin's shared service failed —
 check that SoundSwitch is running and restart Ulanzi Studio.
 
+### Amphetamine (macOS)
+
+Shows whether an Amphetamine session is active and toggles it on press. The key
+draws Amphetamine's coffee cup: a cup filled with purple coffee while a session
+is running, and an empty gray outline when it is off. The label shows
+the remaining time (`1h30m`, `∞` for an infinite session, `TRIGGER` for a
+Trigger session, or `TIMED` for app/date-based sessions) or `OFF`. Requires
+[Amphetamine](https://apps.apple.com/app/amphetamine/id937984704) installed in
+`/Applications`.
+
+Press to start a session when idle (Amphetamine's default duration and display
+sleep preferences apply) or to end the active session. macOS asks once for
+permission for Ulanzi Studio to control Amphetamine; approve it under System
+Settings → Privacy & Security → Automation → Ulanzi Studio → Amphetamine. The
+widget uses Amphetamine's AppleScript commands (`session is active`, `session
+time remaining`, `start new session`, `end session`) through the shared service
+and never launches Amphetamine just to read its state. Ending a Trigger-based
+session may let the trigger restart it immediately.
+
+Open the Amphetamine property inspector to configure:
+
+| Field | Description | Default |
+| --- | --- | --- |
+| **Label** | Prefix shown before the session time | _empty_ |
+
+Status refreshes every three seconds and after each press. Error labels:
+`NO APP` means Amphetamine is not installed in `/Applications`, `PERMIT` means
+Automation permission was denied or has not been granted, and `TIMEOUT`,
+`ERROR`, or `HELPER` mean the AppleScript call, Amphetamine, or the shared
+service failed. `MAC ONLY` appears on other platforms.
+
 ## Configured AI Usage instances API
 
 `GET /usage/fetch` on the running plugin's bridge returns the AI Usage buttons
@@ -420,7 +451,8 @@ Handlers receive the request URL and return JSON data (or a promise for it).
 Each factory owns its widget type's cache; the server handles routing, CORS,
 request validation, and errors on the same port. Widget modules do not call
 `listen()` or create HTTP servers. AI Usage is registered at `/usage` and Agent
-Status at `/agents`.
+Status at `/agents`; Amphetamine uses `/amphetamine/status` and
+`/amphetamine/toggle`.
 
 Browser clients send `X-Ulanzi-Bridge: 1`. The old `X-Ulanzi-Usage: 1` header is
 accepted only for `/usage` for compatibility. `plugin/main.js` starts the shared server once per plugin process and closes it
@@ -440,3 +472,4 @@ widget modules, keeping the HTML preview usable as well.
 - Clash Traffic action UUID: `me.iany.ulanzistudio.js.clashTraffic`
 - AI Usage action UUID: `me.iany.ulanzistudio.js.aiUsage`
 - Agent Status action UUID: `me.iany.ulanzistudio.js.agentStatus`
+- Amphetamine action UUID: `me.iany.ulanzistudio.js.amphetamine`
