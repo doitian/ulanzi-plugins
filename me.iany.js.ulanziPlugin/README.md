@@ -35,7 +35,7 @@ root to install the collection.
 
 ### AI Usage
 
-Shows Claude, Codex, xAI (Grok), or Kimi Code **remaining** usage percentage, Moonshot account balance, or an Aliyun savings plan's remaining balance.
+Shows Claude, Codex, xAI (Grok), Kimi Code, or Pi Radius **remaining** usage percentage, Moonshot account balance, or an Aliyun savings plan's remaining balance.
 Matches the reference layout: label at top left, provider icon at top right,
 large value in the center, and reset duration or balance decimals at the bottom. Add separate keys for the 5-hour and 7-day windows.
 Claude and Codex 7-day keys also show one pip per banked limit reset below the percentage
@@ -52,7 +52,7 @@ HTTP server for all widgets and renders their icons using Canvas. The property
 inspectors remain HTML.
 
 1. Install Node.js 18+ and sign in with your provider's CLI (`codex login`,
-   `grok login`, or `/login` inside Claude Code or Kimi CLI). The helper uses the active CLI account only.
+   `grok login`, `/login` inside Claude Code or Kimi CLI, or `/login radius` inside pi). The helper uses the active CLI account only.
 2. Run `mise run install` (Windows or macOS), then restart Ulanzi Studio. The host
    starts the plugin and its shared server automatically. Installation removes the
    old Windows Startup shortcut and stops the legacy standalone server. No sign-in
@@ -88,6 +88,7 @@ Presses work even when usage is offline and also request a forced usage refresh.
 | Codex | `https://chatgpt.com/#settings/Usage` |
 | OpenCode Go | `https://opencode.ai/go` |
 | Kimi Code | `https://www.kimi.com/code/console` |
+| Radius | The organization's billing page on `https://radius.earendil.com/` |
 | xAI (Grok) | `https://grok.com/?_s=usage` |
 | Moonshot / Moonshot China | `https://platform.kimi.com/console/account` |
 | Aliyun Savings Plan | `https://usercenter2.aliyun.com/` |
@@ -122,6 +123,27 @@ Near-expiry OAuth tokens are refreshed against `https://auth.kimi.com/api/oauth/
 (sending the `~/.kimi/device_id` header when present for Kimi CLI credentials) and
 written back atomically, preserving unrelated entries in the same file. API-key
 credentials cannot be refreshed; rotate them in OpenCode when they expire.
+
+For **Radius**, select **Monthly** or **Balance**. Radius is the gateway built for pi
+by Earendil Works, so the helper reads pi's own login: the `radius` OAuth entry in
+`~/.pi/agent/auth.json` (`PI_CODING_AGENT_DIR` is respected; set `ULANZI_PI_AUTH`
+to override the exact file path). Sign in once with `/login radius` inside pi.
+Near-expiry access tokens are refreshed against `<gateway>/v1/oauth/token` with the
+`pi-gateway` client and written back atomically, preserving pi's other provider
+logins. The helper takes the same `auth.json.lock` directory that pi uses, so a
+widget refresh cannot rotate the tokens while pi is refreshing them.
+`RADIUS_API_KEY` in the helper environment uses an organization API key instead,
+and `PI_RADIUS_GATEWAY` points the helper at a custom gateway (the public
+`https://radius.pi.dev` gateway is the default).
+
+**Monthly** shows the remaining share of your membership seat's monthly allowance.
+The helper resolves the selected organization and principal through `/v1/context`,
+reads the seat's `allowance` and `used` USD amounts from
+`/v1/organizations/<org>/billing/membership`, and resets at the membership period
+end. **Balance** shows the available prepaid credit from
+`/v1/organizations/<org>/billing/balance` for pay-as-you-go overflow. Pressing a
+Radius key opens that organization's billing page on the public console; set
+**Press URL** to override it; custom gateways fall back to the console home page.
 
 For **OpenCode Go**, select **Rolling (5 hours)**, **Weekly**, or **Monthly**.
 When you sign in to an OpenCode Console account in `opencode`, the helper uses
@@ -192,7 +214,8 @@ and `.345`. CNY is green from ¥70, yellow from ¥36, otherwise red; USD is gree
 from $12, yellow from $6, otherwise red. Negative balances display as zero.
 
 Credential files default to `~/.codex/auth.json`,
-`~/.claude/.credentials.json`, `~/.grok/auth.json`, and `~/.kimi/credentials/kimi-code.json` (`~` is your user directory, including on Windows).
+`~/.claude/.credentials.json`, `~/.grok/auth.json`, `~/.kimi/credentials/kimi-code.json`,
+and `~/.pi/agent/auth.json` (Radius, plus the Kimi Code fallback) (`~` is your user directory, including on Windows).
 On macOS, when `~/.claude/.credentials.json` is absent, Claude credentials are
 read from the login keychain (`Claude Code-credentials`), where Claude Code
 stores them, and refreshed tokens are written back there.

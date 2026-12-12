@@ -25,6 +25,7 @@ function updateWindows() {
         'opencode-go': ['rolling', 'weekly', 'monthly'],
         xai: ['weekly'],
         'kimi-code': ['five_hour', 'monthly'],
+        radius: ['monthly', 'balance'],
         aliyun: ['monthly'],
         moonshot: ['balance'], 'moonshot-cn': ['balance']
     }[provider] || ['five_hour', 'seven_day'];

@@ -7,7 +7,7 @@ widgets behind a single shared Node service.
 | Widget | What it shows |
 | --- | --- |
 | **Clash Traffic** | Clash upload/download traffic as a 12-point line chart on a key |
-| **AI Usage** | Remaining Claude, Codex, xAI (Grok), Kimi Code, and Moonshot usage, plus Aliyun savings plan balances |
+| **AI Usage** | Remaining Claude, Codex, xAI (Grok), Kimi Code, Pi Radius, and Moonshot usage, plus Aliyun savings plan balances |
 | **Agent Status** | Coding-agent session counts by state, read from `agent-berth` |
 | **Sound Controls** | Playback/recording device switching, mic mute, and SoundSwitch profiles (Windows only) |
 | **Amphetamine** | Amphetamine session toggle with the coffee cup status on the key (macOS only) |

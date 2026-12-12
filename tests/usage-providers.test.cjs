@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { createUsageClient, claudeLimits, claudeResets, codexLimits, codexResets, grokLimits, kimiCodeLimits } = require('../me.iany.js.ulanziPlugin/bridge/usage-providers.cjs');
+const { createUsageClient, claudeLimits, claudeResets, codexLimits, codexResets, grokLimits, kimiCodeLimits, radiusLimits } = require('../me.iany.js.ulanziPlugin/bridge/usage-providers.cjs');
 const time = 1900000000000;
 const jwt = claims => 'header.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.signature';
 const codexUsage = { rate_limit: {
@@ -686,4 +686,137 @@ test('concurrent CLI credential change is preserved during token refresh', async
     const result = await createUsageClient({ ...data.options, fetchImpl })();
     assert.equal(result.providers.codex.error, 'credentials_changed');
     assert.equal(await fs.readFile(data.codexFile, 'utf8'), newer);
+});
+test('Radius reads the pi login, the signed-in seat allowance and the credit balance', async t => {
+    const data = await setup(t);
+    const piFile = path.join(path.dirname(data.codexFile), 'pi-auth.json');
+    data.options.env.ULANZI_PI_AUTH = piFile;
+    const radius = { type: 'oauth', access: 'radius-access', refresh: 'radius-refresh', expires: time + 3600000, scope: 'gateway offline_access' };
+    await fs.writeFile(piFile, JSON.stringify({ radius, xai: { type: 'oauth', access: 'keep-xai' } }));
+    const context = { ok: true, actor: { principal_id: 'usr_1', principal_kind: 'user' }, organization: { id: 'org_1', role: 'owner' }, scopes: ['gateway'] };
+    const membership = {
+        ok: true, currency: 'USD',
+        membership: { current_period_start: '2030-03-01T00:00:00Z', current_period_end: '2030-04-01T00:00:00Z' },
+        seats: [
+            { principal_id: 'usr_0', tier: 'tier_1', allowance: 18, used: 18 },
+            { principal_id: 'usr_1', tier: 'tier_2', allowance: 42, used: 21 }
+        ]
+    };
+    const urls = [];
+    const client = createUsageClient({ ...data.options, fetchImpl: async (url, options) => {
+        urls.push(url);
+        if (url.startsWith('https://radius.pi.dev')) assert.equal(options.headers.Authorization, 'Bearer radius-access');
+        if (url === 'https://radius.pi.dev/v1/context') return json(context);
+        if (url === 'https://radius.pi.dev/v1/organizations/org_1/billing/membership') return json(membership);
+        if (url === 'https://radius.pi.dev/v1/organizations/org_1/billing/balance') return json({ ok: true, currency: 'USD', balance: { available: 12.5, reserved: 0 } });
+        return json(url.includes('anthropic') ? claudeUsage : codexUsage);
+    } });
+    const result = await client();
+    const limits = result.providers.radius.accounts[0].limits;
+    assert.deepEqual(urls.filter(url => url.startsWith('https://radius')), [
+        'https://radius.pi.dev/v1/context',
+        'https://radius.pi.dev/v1/organizations/org_1/billing/membership',
+        'https://radius.pi.dev/v1/organizations/org_1/billing/balance'
+    ]);
+    assert.equal(limits.monthly.used_percent, 50);
+    assert.equal(limits.monthly.remaining_percent, 50);
+    assert.equal(limits.monthly.resets_at, '2030-04-01T00:00:00.000Z');
+    assert.equal(limits.monthly.window_starts_at, '2030-03-01T00:00:00.000Z');
+    assert.deepEqual(limits.balance, { remaining_amount: 12.5, currency: 'USD' });
+    assert.equal(result.providers.radius.url, 'https://radius.earendil.com/organizations/org_1/billing');
+    assert.ok(!JSON.stringify(result).includes('radius-access'));
+    const stored = JSON.parse(await fs.readFile(piFile, 'utf8'));
+    assert.deepEqual(stored.radius, radius);
+    assert.deepEqual(stored.xai, { type: 'oauth', access: 'keep-xai' });
+    // A seat without a usable allowance only reports the credit balance.
+    assert.deepEqual(radiusLimits({ ok: true, seats: [{ principal_id: 'usr_1', allowance: 0, used: 0 }] }, 'usr_1'), {});
+    assert.deepEqual(radiusLimits({ ok: true, seats: [] }, 'usr_1'), {});
+    assert.equal(radiusLimits(membership, 'usr_0').monthly.remaining_percent, 0);
+});
+test('Radius refreshes expired pi logins and falls back to an API key', async t => {
+    const data = await setup(t);
+    const piFile = path.join(path.dirname(data.codexFile), 'pi-auth.json');
+    data.options.env.ULANZI_PI_AUTH = piFile;
+    data.options.env.PI_RADIUS_GATEWAY = 'gateway.example/';
+    const radius = { type: 'oauth', access: 'stale-access', refresh: 'stale-refresh', expires: time - 1, scope: 'gateway offline_access' };
+    await fs.writeFile(piFile, JSON.stringify({ radius, anthropic: { keep: true } }));
+    const context = { ok: true, actor: { principal_id: 'usr_1' }, organization: { id: 'org_1' } };
+    const membership = { ok: true, currency: 'USD', membership: { current_period_start: '2030-03-01T00:00:00Z', current_period_end: '2030-04-01T00:00:00Z' }, seats: [{ principal_id: 'usr_1', allowance: 42, used: 6 }] };
+    let refreshes = 0;
+    const client = createUsageClient({ ...data.options, fetchImpl: async (url, options) => {
+        if (url === 'https://gateway.example/v1/oauth/token') {
+            refreshes++;
+            assert.ok(await fs.stat(await fs.realpath(piFile) + '.lock'), 'pi auth lock is held during the refresh');
+            const form = new URLSearchParams(options.body);
+            assert.equal(form.get('grant_type'), 'refresh_token');
+            assert.equal(form.get('client_id'), 'pi-gateway');
+            assert.equal(form.get('refresh_token'), 'stale-refresh');
+            return json({ access_token: 'rotated-radius', refresh_token: 'rotated-radius-refresh', expires_in: 3600, scope: 'gateway offline_access' });
+        }
+        if (url === 'https://gateway.example/v1/context') {
+            assert.equal(options.headers.Authorization, 'Bearer rotated-radius');
+            return json(context);
+        }
+        if (url.startsWith('https://gateway.example/v1/organizations/')) {
+            assert.equal(options.headers.Authorization, 'Bearer rotated-radius');
+            return url.endsWith('/billing/balance') ? new Response('', { status: 500 }) : json(membership);
+        }
+        return json(url.includes('anthropic') ? claudeUsage : codexUsage);
+    } });
+    const result = await client();
+    assert.equal(refreshes, 1);
+    assert.ok(!JSON.stringify(result).includes('rotated-radius'));
+    const limits = result.providers.radius.accounts[0].limits;
+    assert.equal(limits.monthly.used_percent, 14.285714285714285);
+    assert.equal(limits.balance, undefined);
+    assert.equal(result.providers.radius.url, undefined);
+    const stored = JSON.parse(await fs.readFile(piFile, 'utf8'));
+    assert.deepEqual(stored.radius, { type: 'oauth', access: 'rotated-radius', refresh: 'rotated-radius-refresh', expires: time + 3600000, scope: 'gateway offline_access' });
+    assert.deepEqual(stored.anthropic, { keep: true });
+    await assert.rejects(fs.stat(await fs.realpath(piFile) + '.lock'), error => error.code === 'ENOENT');
+    await fs.unlink(piFile);
+    const missing = await createUsageClient({ ...data.options, fetchImpl: async url => {
+        if (url.startsWith('https://gateway.example')) throw new Error('no login should be read');
+        return json(url.includes('anthropic') ? claudeUsage : codexUsage);
+    } })();
+    assert.equal(missing.providers.radius.error, 'auth_missing');
+    data.options.env.RADIUS_API_KEY = 'org-api-key';
+    const keyed = await createUsageClient({ ...data.options, fetchImpl: async (url, options) => {
+        if (url.startsWith('https://gateway.example')) {
+            assert.equal(options.headers.Authorization, 'Bearer org-api-key');
+            if (url === 'https://gateway.example/v1/context') return json(context);
+            return url.endsWith('/billing/balance') ? json({ ok: true, currency: 'USD', balance: { available: 3 } }) : json(membership);
+        }
+        return json(url.includes('anthropic') ? claudeUsage : codexUsage);
+    } })();
+    assert.equal(keyed.providers.radius.accounts[0].limits.balance.remaining_amount, 3);
+    assert.ok(!JSON.stringify(keyed).includes('org-api-key'));
+});
+test('Radius defers to a concurrent pi login and tolerates a missing membership', async t => {
+    const data = await setup(t);
+    const piFile = path.join(path.dirname(data.codexFile), 'pi-auth.json');
+    data.options.env.ULANZI_PI_AUTH = piFile;
+    await fs.writeFile(piFile, JSON.stringify({ radius: { type: 'oauth', access: 'stale-access', refresh: 'stale-refresh', expires: time - 1 } }));
+    const context = { ok: true, actor: { principal_id: 'usr_1' }, organization: { id: 'org_1' } };
+    let attempts = 0;
+    const client = createUsageClient({ ...data.options, fetchImpl: async (url, options) => {
+        if (url === 'https://radius.pi.dev/v1/oauth/token') {
+            // Another pi process rotated the login while our refresh ran.
+            await fs.writeFile(piFile, JSON.stringify({ radius: { type: 'oauth', access: 'newer-access', refresh: 'newer-refresh', expires: time + 7200000 } }));
+            return new Response('', { status: 500 });
+        }
+        if (url === 'https://radius.pi.dev/v1/context') {
+            attempts++;
+            assert.equal(options.headers.Authorization, 'Bearer newer-access');
+            return json(context);
+        }
+        if (url.endsWith('/billing/membership')) return new Response('', { status: 403 });
+        if (url.endsWith('/billing/balance')) return json({ ok: true, currency: 'USD', balance: { available: 5 } });
+        return json(url.includes('anthropic') ? claudeUsage : codexUsage);
+    } });
+    const result = await client();
+    assert.equal(attempts, 1);
+    assert.deepEqual(result.providers.radius.accounts[0].limits, { balance: { remaining_amount: 5, currency: 'USD' } });
+    const stored = JSON.parse(await fs.readFile(piFile, 'utf8'));
+    assert.equal(stored.radius.access, 'newer-access');
 });

@@ -8,6 +8,13 @@ const { promisify } = require('node:util');
 const { randomUUID } = require('node:crypto');
 const sqlite = require('./sqlite.cjs');
 
+const RADIUS_DEFAULT_GATEWAY = 'https://radius.pi.dev';
+const RADIUS_CONSOLE_URL = 'https://radius.earendil.com';
+const RADIUS_CLIENT_ID = 'pi-gateway';
+function radiusGateway(env) {
+    const configured = (env.PI_RADIUS_GATEWAY || RADIUS_DEFAULT_GATEWAY).trim();
+    return (/^https?:\/\//i.test(configured) ? configured : 'https://' + configured).replace(/\/+$/, '');
+}
 const PROVIDERS = {
     claude: {
         usage: 'https://api.anthropic.com/api/oauth/usage?cedar_ember=1',
@@ -107,7 +114,7 @@ function grokLimits(data) {
     const limit = normalizedLimit(used, (period && period.end) || config.billingPeriodEnd);
     return limit ? { weekly: limit } : {};
 }
-function kimiNumber(value) {
+function numberValue(value) {
     if (typeof value === 'string') {
         if (!value.trim()) return null;
         value = Number(value);
@@ -118,16 +125,16 @@ function kimiCodeReset(data, now) {
     const reset = data.reset_at ?? data.resetAt ?? data.reset_time ?? data.resetTime;
     const timestamp = typeof reset === 'number' ? reset * 1000 : typeof reset === 'string' ? Date.parse(reset) : NaN;
     if (Number.isFinite(timestamp)) return timestamp;
-    const seconds = kimiNumber(data.reset_in ?? data.resetIn ?? data.ttl);
+    const seconds = numberValue(data.reset_in ?? data.resetIn ?? data.ttl);
     return seconds !== null && seconds > 0 ? now() + seconds * 1000 : NaN;
 }
 // Windowed quota row: { limit, used | remaining, resetTime } with string values.
 function kimiCodeQuota(data, now) {
     if (!object(data)) return null;
-    const limit = kimiNumber(data.limit);
-    let used = kimiNumber(data.used);
+    const limit = numberValue(data.limit);
+    let used = numberValue(data.used);
     if (used === null && limit !== null) {
-        const remaining = kimiNumber(data.remaining);
+        const remaining = numberValue(data.remaining);
         if (remaining !== null) used = limit - remaining;
     }
     if (used === null || limit === null || limit <= 0) return null;
@@ -136,14 +143,14 @@ function kimiCodeQuota(data, now) {
 // Named plan quota: { used_ratio, reset_time }.
 function kimiCodeRatio(data, now) {
     if (!object(data)) return null;
-    const ratio = kimiNumber(data.used_ratio);
+    const ratio = numberValue(data.used_ratio);
     if (ratio === null) return null;
     return normalizedLimit(ratio * 100, kimiCodeReset(data, now) / 1000);
 }
 function kimiCodeWindowSeconds(item, detail) {
     for (const source of [item.window, item, detail]) {
         if (!object(source)) continue;
-        const duration = kimiNumber(source.duration);
+        const duration = numberValue(source.duration);
         if (!duration || duration <= 0) continue;
         const unit = typeof source.timeUnit === 'string' ? source.timeUnit.toUpperCase() : '';
         return duration * (unit.includes('MINUTE') ? 60 : unit.includes('HOUR') ? 3600 : unit.includes('DAY') ? 86400 : 1);
@@ -171,6 +178,24 @@ function kimiCodeLimits(data, now = Date.now) {
     }
     return limits;
 }
+// Radius meters a monthly membership seat in USD; the seat belonging to the
+// signed-in principal is the plan allowance shown for this account.
+function radiusLimits(data, principalId) {
+    if (!object(data)) return {};
+    const membership = object(data.membership) ? data.membership : {};
+    const seats = Array.isArray(data.seats) ? data.seats.filter(seat => object(seat)) : [];
+    const seat = seats.find(entry => typeof principalId === 'string' && principalId && entry.principal_id === principalId) ||
+        (seats.length === 1 ? seats[0] : null);
+    if (!seat) return {};
+    const allowance = numberValue(seat.allowance);
+    const used = numberValue(seat.used);
+    if (allowance === null || allowance <= 0 || used === null) return {};
+    const limit = normalizedLimit(used / allowance * 100, membership.current_period_end);
+    if (!limit) return {};
+    const start = isoTime(membership.current_period_start);
+    if (start) limit.window_starts_at = start;
+    return { monthly: limit };
+}
 async function readCredential(file) {
     try { return parseCredential(await fs.readFile(file, 'utf8')); }
     catch (error) { throw error instanceof UsageError ? error : new UsageError('auth_missing'); }
@@ -188,6 +213,32 @@ async function writeCredential(file, expectedRaw, data) {
         if (error instanceof UsageError) throw error;
         throw new UsageError('credential_write_failed');
     } finally { await fs.unlink(temporary).catch(() => {}); }
+}
+
+// pi serializes auth.json refreshes with proper-lockfile's `<file>.lock` directory.
+// Sharing that lock keeps a widget refresh from rotating the token under pi, which
+// would leave whichever side lost the race holding a stale refresh token.
+const CREDENTIAL_LOCK_WAIT = 5000;
+const CREDENTIAL_LOCK_TOUCH = 3000;
+function delay(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+async function lockCredential(file) {
+    let lockPath;
+    try { lockPath = await fs.realpath(file); }
+    catch (_) { lockPath = file; }
+    lockPath += '.lock';
+    const deadline = Date.now() + CREDENTIAL_LOCK_WAIT;
+    for (;;) {
+        try { await fs.mkdir(lockPath); break; }
+        catch (error) {
+            if (error.code !== 'EEXIST' && error.code !== 'EPERM') return { release: null };
+            if (Date.now() >= deadline) return null;
+            await delay(50);
+        }
+    }
+    const touch = () => { fs.utimes(lockPath, new Date(), new Date()).catch(() => {}); };
+    const timer = setInterval(touch, CREDENTIAL_LOCK_TOUCH);
+    timer.unref?.();
+    return { release: () => { clearInterval(timer); return fs.rmdir(lockPath).catch(() => {}); } };
 }
 
 function parseCredential(raw) {
@@ -687,9 +738,85 @@ function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl =
             return { accounts: [{ email: '', active: true, limits }] };
         } catch (error) { return { error: error instanceof UsageError ? error.code : 'request_failed' }; }
     }
+    // Radius credentials live in pi's auth.json; an organization API key can stand in for them.
+    async function radius() {
+        try {
+            const gateway = radiusGateway(env);
+            const file = env.ULANZI_PI_AUTH || path.join(env.PI_CODING_AGENT_DIR || path.join(home, '.pi', 'agent'), 'auth.json');
+            const apiKey = (env.RADIUS_API_KEY || '').trim();
+            let credential = apiKey ? null : await readCredential(file);
+            const entry = () => credential && object(credential.data.radius) ? credential.data.radius : null;
+            const access = () => apiKey || entry()?.access;
+            if (typeof access() !== 'string' || !access()) throw new UsageError('auth_missing');
+            let refreshed = false;
+            async function refresh() {
+                if (apiKey) return;
+                const originalRaw = credential.raw;
+                const lock = await lockCredential(file);
+                if (!lock) { credential = await readCredential(file); return; }
+                try {
+                    const latest = await readCredential(file);
+                    if (latest.raw !== originalRaw) { credential = latest; return; }
+                    const current = entry();
+                    if (!current || typeof current.refresh !== 'string' || !current.refresh) throw new UsageError('auth_denied');
+                    const result = await request(gateway + '/v1/oauth/token', {
+                        method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: new URLSearchParams({ grant_type: 'refresh_token', client_id: RADIUS_CLIENT_ID, refresh_token: current.refresh }).toString()
+                    });
+                    if (typeof result.access_token !== 'string' || !result.access_token) throw new UsageError('invalid_response');
+                    current.access = result.access_token;
+                    if (typeof result.refresh_token === 'string' && result.refresh_token) current.refresh = result.refresh_token;
+                    if (typeof result.expires_in === 'number' && result.expires_in > 0) current.expires = now() + result.expires_in * 1000;
+                    if (typeof result.scope === 'string' && result.scope) current.scope = result.scope;
+                    await writeCredential(file, credential.raw, credential.data);
+                    credential = await readCredential(file);
+                } catch (error) {
+                    // pi may have refreshed while our request was in flight; prefer its tokens.
+                    const latest = await readCredential(file).catch(() => null);
+                    if (!latest || latest.raw === originalRaw) throw error;
+                    credential = latest;
+                } finally {
+                    if (lock.release) await lock.release();
+                }
+            }
+            const expires = entry()?.expires;
+            if (typeof expires === 'number' && expires > 0 && expires <= now() + 30000) { await refresh(); refreshed = true; }
+            async function api(pathname) {
+                const token = access();
+                if (typeof token !== 'string' || !token) throw new UsageError('auth_missing');
+                return request(gateway + pathname, { headers: { Accept: 'application/json', Authorization: 'Bearer ' + token, 'User-Agent': 'ulanzi-js-widgets/1.0' } });
+            }
+            async function apiRetry(pathname) {
+                try { return await api(pathname); }
+                catch (error) {
+                    if (error.status !== 401 || refreshed || apiKey) throw error;
+                    refreshed = true;
+                    await refresh();
+                    return api(pathname);
+                }
+            }
+            const context = await apiRetry('/v1/context');
+            const organization = object(context.organization) && typeof context.organization.id === 'string' ? context.organization.id : '';
+            if (!organization) throw new UsageError('invalid_response');
+            const principal = object(context.actor) && typeof context.actor.principal_id === 'string' ? context.actor.principal_id : '';
+            const membershipPath = '/v1/organizations/' + encodeURIComponent(organization) + '/billing/membership';
+            let limits = {};
+            try { limits = radiusLimits(await apiRetry(membershipPath), principal); }
+            catch (error) { if (error.status !== 403 && error.status !== 404) throw error; }
+            try {
+                const billing = await apiRetry('/v1/organizations/' + encodeURIComponent(organization) + '/billing/balance');
+                const available = object(billing.balance) ? numberValue(billing.balance.available) : null;
+                if (available !== null) limits.balance = { remaining_amount: Math.max(0, available), currency: billing.currency === 'USD' ? 'USD' : '' };
+            } catch (_) { /* The membership allowance stands without a credit balance. */ }
+            if (!Object.keys(limits).length) throw new UsageError('invalid_response');
+            // The public gateway's console deep-links the organization's billing page.
+            const link = gateway === RADIUS_DEFAULT_GATEWAY ? RADIUS_CONSOLE_URL + '/organizations/' + encodeURIComponent(organization) + '/billing' : '';
+            return { accounts: [{ email: '', active: true, limits }], ...(link ? { url: link } : {}) };
+        } catch (error) { return { error: error instanceof UsageError ? error.code : 'request_failed' }; }
+    }
     return async () => {
-        const [claude, codex, go, balance, china, xai, kimi] = await Promise.all([provider('claude'), provider('codex'), openCodeGo(), moonshot(), moonshot(true), grok(), kimiCode()]);
-        return { providers: { claude, codex, 'opencode-go': go, moonshot: balance, 'moonshot-cn': china, xai, 'kimi-code': kimi } };
+        const [claude, codex, go, balance, china, xai, kimi, rad] = await Promise.all([provider('claude'), provider('codex'), openCodeGo(), moonshot(), moonshot(true), grok(), kimiCode(), radius()]);
+        return { providers: { claude, codex, 'opencode-go': go, moonshot: balance, 'moonshot-cn': china, xai, 'kimi-code': kimi, radius: rad } };
     };
 }
-module.exports = { createUsageClient, claudeLimits, claudeResets, codexLimits, codexResets, grokLimits, kimiCodeLimits, writeCredential };
+module.exports = { createUsageClient, claudeLimits, claudeResets, codexLimits, codexResets, grokLimits, kimiCodeLimits, radiusLimits, writeCredential };

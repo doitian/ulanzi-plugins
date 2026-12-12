@@ -45,6 +45,10 @@ test('selects active/exact account, remaining vs used, missing/error and model w
     assert.equal(select(fixture, { limit: 'seven_day' }).remaining, 0);
     assert.equal(select(fixture, { provider: 'claude', limit: 'seven_day_fable' }).remaining, 40);
     assert.equal(select({ providers: { xai: { accounts: [{ active: true, limits: { weekly: { remaining_percent: 76 } } }] } } }, { provider: 'xai', limit: 'weekly' }).remaining, 76);
+    const radius = select({ providers: { radius: { accounts: [{ active: true, limits: { monthly: { used_percent: 50, resets_at: '2030-04-01T00:00:00Z', window_starts_at: '2030-03-01T00:00:00Z' } } }] } } }, { provider: 'radius', limit: 'monthly' });
+    assert.equal(radius.remaining, 50);
+    assert.equal(radius.reset, Date.parse('2030-04-01T00:00:00Z'));
+    assert.equal(radius.windowStart, Date.parse('2030-03-01T00:00:00Z'));
     assert.ok(select(fixture, { account: 'unknown' }).error);
     assert.ok(select(fixture, { limit: 'absent' }).error);
     for (const remaining of [null, '', '50', NaN]) {
@@ -404,6 +408,16 @@ test('helper excludes secrets and isolates provider errors', () => {
     assert.ok(!JSON.stringify(output).includes('secret'));
     assert.equal(output.providers.codex.accounts[1].limits.five_hour.remaining_percent, 73);
     assert.ok(output.providers.claude.error);
+    const radius = sanitize({ providers: { radius: { url: 'https://radius.earendil.com/organizations/org_1/billing', accounts: [{ active: true, limits: {
+        monthly: { used_percent: 25, remaining_percent: 75, resets_at: '2030-04-01T00:00:00Z', window_starts_at: '2030-03-01T00:00:00Z' },
+        balance: { remaining_amount: 4.5, currency: 'USD' }
+    } }] } } });
+    assert.equal(radius.providers.radius.accounts[0].limits.monthly.remaining_percent, 75);
+    assert.equal(radius.providers.radius.accounts[0].limits.monthly.window_starts_at, '2030-03-01T00:00:00Z');
+    assert.deepEqual(radius.providers.radius.accounts[0].limits.balance, { remaining_percent: null, used_percent: null, remaining_amount: 4.5, currency: 'USD', resets_at: null });
+    assert.equal(radius.providers.radius.url, 'https://radius.earendil.com/organizations/org_1/billing');
+    const unsafe = sanitize({ providers: { radius: { url: 'javascript:alert(1)', accounts: [] } } });
+    assert.equal(unsafe.providers.radius.url, undefined);
 });
 test('different widget routes share one server and failures stay isolated', async t => {
     const server = createServer({ routes: new Map([
@@ -526,4 +540,22 @@ test('7D keys show one pip per banked reset colored by expiry and collapse above
         assert.equal(widget.getSnapshot().usage.reset_credits, resets);
         widget.destroy();
     }
+});
+test('Radius monthly keys label the calendar window and bar the period', async () => {
+    const start = Date.parse('2030-03-01T00:00:00Z');
+    const end = Date.parse('2030-04-01T00:00:00Z');
+    const { Widget, texts, shapes, opened } = runtime(async () => ({ ok: true, json: async () => ({ providers: {
+        radius: { url: 'https://radius.earendil.com/organizations/org_1/billing', accounts: [{ active: true, limits: { monthly: { used_percent: 25, resets_at: new Date(end).toISOString(), window_starts_at: new Date(start).toISOString() } } }] }
+    }, fetchedAt: Date.now() }) }));
+    const widget = new Widget('radius-monthly');
+    widget.updateSettings({ provider: 'radius', limit: 'monthly', gauge: 'bars' });
+    await widget.source.pending;
+    assert.ok(texts.includes('MONTH'));
+    assert.ok(texts.includes('75%'));
+    const now = start + (end - start) / 4;
+    assert.deepEqual({ ...Widget.gauges(Widget.selectUsage(widget.source.data, { provider: 'radius', limit: 'monthly' }), 'monthly', now) }, { usage: 0.75, time: 0.75 });
+    assert.ok(shapes.some(shape => shape[0] === 'rect'));
+    widget.handlePress();
+    assert.deepEqual(opened, ['https://radius.earendil.com/organizations/org_1/billing']);
+    widget.destroy();
 });

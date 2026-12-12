@@ -30,13 +30,15 @@ function sanitize(data) {
         return result;
     }
     const providers = {};
-    for (const name of ['claude', 'codex', 'opencode-go', 'moonshot', 'moonshot-cn', 'xai', 'kimi-code', 'aliyun']) {
+    for (const name of ['claude', 'codex', 'opencode-go', 'moonshot', 'moonshot-cn', 'xai', 'kimi-code', 'radius', 'aliyun']) {
         const provider = data.providers[name];
         if (!provider || typeof provider !== 'object') continue;
         providers[name] = Array.isArray(provider.accounts)
             ? { accounts: provider.accounts.filter(row => row && typeof row === 'object').map(account) }
             : account(provider); // Normalize single-account provider output.
         if (provider.error) providers[name].error = safeError(provider.error);
+        // A provider may deep-link its own usage page, for example an organization's billing page.
+        if (typeof provider.url === 'string' && /^https:\/\/[^\s]+$/u.test(provider.url)) providers[name].url = provider.url;
     }
     return { providers };
 }

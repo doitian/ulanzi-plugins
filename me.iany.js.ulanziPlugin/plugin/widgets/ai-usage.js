@@ -11,6 +11,7 @@ const PROVIDER_URLS = {
     moonshot: 'https://platform.kimi.com/console/account',
     'moonshot-cn': 'https://platform.kimi.com/console/account',
     'kimi-code': 'https://www.kimi.com/code/console',
+    radius: 'https://radius.earendil.com/',
     xai: 'https://grok.com/?_s=usage',
     aliyun: 'https://usercenter2.aliyun.com/'
 };
@@ -87,7 +88,7 @@ function selectUsage(data, settings) {
     }
     const resets = Number.isInteger(row.reset_credits) ? row.reset_credits : 0;
     const resetExpiries = resets > 0 && Array.isArray(row.reset_expiries) ? row.reset_expiries.map(Date.parse).filter(Number.isFinite).sort((a, b) => a - b) : [];
-    return { remaining: Math.max(0, Math.min(100, remaining)), reset: Date.parse(limit.resets_at), resets, resetExpiries };
+    return { remaining: Math.max(0, Math.min(100, remaining)), reset: Date.parse(limit.resets_at), windowStart: Date.parse(limit.window_starts_at), resets, resetExpiries };
 }
 
 const COLORS = { gray: '#a0a0a0', green: '#00c850', yellow: '#f0be00', red: '#e63c32', blue: '#5aa0dc', white: '#ffffff' };
@@ -220,7 +221,9 @@ AiUsageWidget.prototype.setActive = function (active) {
 AiUsageWidget.prototype.handlePress = function () {
     if (this.destroyed) return;
     if (this.source) this.source.refresh(true);
-    const target = (this.settings.url || '').trim() || PROVIDER_URLS[this.settings.provider || 'codex'];
+    const provider = this.settings.provider || 'codex';
+    const data = this.source && this.source.data && this.source.data.providers ? this.source.data.providers[provider] : null;
+    const target = (this.settings.url || '').trim() || (data && typeof data.url === 'string' ? data.url : '') || PROVIDER_URLS[provider];
     if (target) {
         $UD.openUrl(target, false, null, this.context);
         if (typeof window.ULANZI_FOCUS_BROWSER === 'function') {
@@ -278,11 +281,11 @@ AiUsageWidget.prototype.render = function () {
         const icon = new Image();
         this.icon = icon;
         icon.onload = () => { if (this.icon === icon) this.render(); };
-        icon.src = '../resources/ai-usage/' + ({ claude: 'claude', moonshot: 'moonshot', 'moonshot-cn': 'moonshot', 'kimi-code': 'moonshot', 'opencode-go': 'opencode-go', xai: 'xai', aliyun: 'aliyun' }[provider] || 'codex') + '.svg';
+        icon.src = '../resources/ai-usage/' + ({ claude: 'claude', moonshot: 'moonshot', 'moonshot-cn': 'moonshot', 'kimi-code': 'moonshot', 'opencode-go': 'opencode-go', xai: 'xai', radius: 'radius', aliyun: 'aliyun' }[provider] || 'codex') + '.svg';
     }
     if (this.icon && this.icon.complete && this.icon.naturalWidth) ctx.drawImage(this.icon, 100, 15, 29, 29);
     ctx.textAlign = 'left'; ctx.fillStyle = '#ffffff';
-    const label = { five_hour: '5H', seven_day: '7D', seven_day_fable: 'FABLE', seven_day_sonnet: 'SONNET', balance: 'BAL', rolling: 'GO 5H', weekly: provider === 'xai' ? '7D' : 'GO 7D', monthly: provider === 'aliyun' ? 'MONTH' : provider === 'xai' || provider === 'kimi-code' ? '30D' : 'GO 30D' }[this.settings.limit || 'five_hour'] || this.settings.limit;
+    const label = { five_hour: '5H', seven_day: '7D', seven_day_fable: 'FABLE', seven_day_sonnet: 'SONNET', balance: 'BAL', rolling: 'GO 5H', weekly: provider === 'xai' ? '7D' : 'GO 7D', monthly: provider === 'aliyun' || provider === 'radius' ? 'MONTH' : provider === 'xai' || provider === 'kimi-code' ? '30D' : 'GO 30D' }[this.settings.limit || 'five_hour'] || this.settings.limit;
     drawFit(ctx, this.settings.label || label, 15, 29, 20, 80);
     const display = presentation(usage, stale);
     ctx.textAlign = 'center'; ctx.fillStyle = display.color;
