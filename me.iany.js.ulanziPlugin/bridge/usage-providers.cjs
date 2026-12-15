@@ -107,6 +107,21 @@ function codexResets(data, details) {
     const expiries = credits.filter(credit => object(credit) && credit.status === 'available').map(credit => isoTime(credit.expires_at)).filter(Boolean);
     return { count, expiries: expiries.sort().slice(0, count) };
 }
+// The grok CLI also stores other logins (e.g. `cursor::session`) in the same
+// auth.json, so pick the xAI entry rather than whichever key comes first.
+function xaiIssuer(value) {
+    if (typeof value !== 'string') return false;
+    try {
+        const { hostname } = new URL(value);
+        return hostname === 'x.ai' || hostname.endsWith('.x.ai');
+    } catch (_) { return false; }
+}
+function grokSession(data) {
+    const entries = Object.entries(data).filter(([, entry]) => object(entry) && typeof entry.key === 'string' && entry.key);
+    const entry = entries.find(([name]) => name.startsWith('https://auth.x.ai::')) ||
+        entries.find(([, value]) => xaiIssuer(value.oidc_issuer));
+    return entry ? entry[1] : null;
+}
 function grokLimits(data) {
     const config = object(data.config) ? data.config : data;
     const period = object(config.currentPeriod) ? config.currentPeriod : null;
@@ -597,7 +612,7 @@ function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl =
         try {
             const file = env.ULANZI_GROK_CREDENTIALS || path.join(env.GROK_HOME || path.join(home, '.grok'), 'auth.json');
             let credential = await readCredential(file);
-            const session = () => Object.values(credential.data).find(entry => object(entry) && typeof entry.key === 'string' && entry.key) || null;
+            const session = () => grokSession(credential.data);
             if (!session()) throw new UsageError('auth_missing');
             async function refresh() {
                 const latest = await readCredential(file);

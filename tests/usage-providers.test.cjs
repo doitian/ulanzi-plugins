@@ -394,6 +394,57 @@ test('Grok weekly remaining uses CLI tokens, treats missing percent as unused, a
     assert.deepEqual(stored.extra, { keep: true });
     assert.ok(!JSON.stringify(rotated).includes('grok-refresh'));
 });
+test('Grok refreshes the xAI login when a foreign login is stored first in the CLI auth file', async t => {
+    const data = await setup(t);
+    const grokFile = path.join(path.dirname(data.codexFile), 'grok.json');
+    data.options.env.ULANZI_GROK_CREDENTIALS = grokFile;
+    const cursor = { key: 'cursor-access', refresh_token: 'cursor-refresh', expires_at: new Date(time + 86400000).toISOString(), oidc_issuer: 'https://cursor.com' };
+    const session = { key: 'stale-grok-access', refresh_token: 'grok-refresh', oidc_client_id: 'grok-client', oidc_issuer: 'https://auth.x.ai', email: 'grok@example.com', expires_at: new Date(time - 1).toISOString() };
+    await fs.writeFile(grokFile, JSON.stringify({ 'cursor::session': cursor, 'https://auth.x.ai::grok-client': session }));
+    let refreshes = 0;
+    const client = createUsageClient({ ...data.options, fetchImpl: async (url, options) => {
+        if (url.endsWith('/oauth2/token')) {
+            refreshes++;
+            const form = new URLSearchParams(options.body);
+            assert.equal(form.get('refresh_token'), 'grok-refresh');
+            assert.equal(form.get('client_id'), 'grok-client');
+            return json({ access_token: 'rotated-grok-access', refresh_token: 'rotated-grok-refresh', expires_in: 3600 });
+        }
+        if (url.includes('cli-chat-proxy.grok.com')) {
+            assert.equal(options.headers.Authorization, 'Bearer rotated-grok-access');
+            return json({ config: { creditUsagePercent: 10, currentPeriod: { end: '2030-03-18T12:00:00Z' } } });
+        }
+        return json(url.includes('anthropic') ? claudeUsage : codexUsage);
+    } });
+    const result = await client();
+    assert.equal(refreshes, 1);
+    assert.equal(result.providers.xai.accounts[0].limits.weekly.remaining_percent, 90);
+    const stored = JSON.parse(await fs.readFile(grokFile, 'utf8'));
+    assert.deepEqual(stored['cursor::session'], cursor);
+    assert.equal(stored['https://auth.x.ai::grok-client'].key, 'rotated-grok-access');
+    assert.equal(stored['https://auth.x.ai::grok-client'].refresh_token, 'rotated-grok-refresh');
+});
+test('Grok reports a missing login instead of sending a foreign token', async t => {
+    const data = await setup(t);
+    const grokFile = path.join(path.dirname(data.codexFile), 'grok.json');
+    data.options.env.ULANZI_GROK_CREDENTIALS = grokFile;
+    const foreign = {
+        'cursor::session': { key: 'cursor-access', refresh_token: 'cursor-refresh', expires_at: new Date(time + 86400000).toISOString(), oidc_issuer: 'https://cursor.com' },
+        'https://box.ai::lookalike': { key: 'lookalike-access', refresh_token: 'lookalike-refresh', oidc_issuer: 'https://x.ai.evil.example' },
+        'https://max.ai::lookalike': { key: 'max-access', refresh_token: 'max-refresh', oidc_issuer: 'https://max.ai' },
+        'https://auth.x.ai.evil.example::lookalike': { key: 'prefix-access', refresh_token: 'prefix-refresh', oidc_issuer: 'https://cursor.com' }
+    };
+    await fs.writeFile(grokFile, JSON.stringify(foreign));
+    const client = createUsageClient({ ...data.options, fetchImpl: async (url, options) => {
+        const authorization = String(options.headers?.Authorization || '');
+        assert.ok(!/cursor-access|lookalike-access|max-access|prefix-access/.test(authorization));
+        if (url.includes('cli-chat-proxy.grok.com') || url.includes('auth.x.ai')) throw new Error('unexpected grok request');
+        return json(url.includes('anthropic') ? claudeUsage : codexUsage);
+    } });
+    const result = await client();
+    assert.equal(result.providers.xai.error, 'auth_missing');
+    assert.deepEqual(JSON.parse(await fs.readFile(grokFile, 'utf8')), foreign);
+});
 test('normalizes both API schemas, duration-based Codex windows and scoped Claude limits', () => {
     assert.equal(codexLimits(codexUsage).five_hour.remaining_percent, 88);
     assert.equal(codexLimits(codexUsage).seven_day.remaining_percent, 55);
