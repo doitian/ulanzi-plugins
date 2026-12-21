@@ -22,6 +22,7 @@ test('Ulanzi launch starts the bridge, renders widgets, and exits with the host'
             ULANZI_OPENCODE_ACCOUNT: path.join(__dirname, 'missing-account.json'),
             ULANZI_GROK_CREDENTIALS: path.join(__dirname, 'missing-auth.json'),
             ULANZI_PI_AUTH: path.join(__dirname, 'missing-auth.json'),
+            ULANZI_AGY: path.join(__dirname, 'missing-agy'),
             MOONSHOT_API_KEY: '', MOONSHOT_CN_API_KEY: '', OPENCODE_GO_API_KEY: '', RADIUS_API_KEY: '',
             ULANZI_AGENT_BERTH: path.join(__dirname, 'missing-agent-berth'),
             ULANZI_USAGE_OPTIONS: path.join(__dirname, 'missing-usage-options.json'),

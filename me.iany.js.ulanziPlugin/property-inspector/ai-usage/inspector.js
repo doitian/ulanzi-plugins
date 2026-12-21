@@ -22,6 +22,7 @@ function updateWindows() {
     const windows = {
         codex: ['five_hour', 'seven_day'],
         claude: ['five_hour', 'seven_day', 'seven_day_fable', 'seven_day_sonnet'],
+        gemini: ['five_hour', 'seven_day', 'balance'],
         'opencode-go': ['rolling', 'weekly', 'monthly'],
         xai: ['weekly'],
         'kimi-code': ['five_hour', 'monthly'],

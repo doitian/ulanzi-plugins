@@ -7,6 +7,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { randomUUID } = require('node:crypto');
 const sqlite = require('./sqlite.cjs');
+const { normalizeProxy } = require('./proxy-fetch.cjs');
 
 const RADIUS_DEFAULT_GATEWAY = 'https://radius.pi.dev';
 const RADIUS_CONSOLE_URL = 'https://radius.earendil.com';
@@ -211,6 +212,90 @@ function radiusLimits(data, principalId) {
     if (start) limit.window_starts_at = start;
     return { monthly: limit };
 }
+// Untouched Antigravity buckets report epoch 0 until the first prompt starts the window.
+function geminiBucketLimit(bucket, now = Date.now) {
+    if (!object(bucket) || bucket.disabled === true) return null;
+    let remaining = null;
+    if (typeof bucket.remaining_fraction === 'number' && Number.isFinite(bucket.remaining_fraction)) {
+        remaining = Math.max(0, Math.min(100, bucket.remaining_fraction * 100));
+    } else if (typeof bucket.remaining_percent === 'number' && Number.isFinite(bucket.remaining_percent)) {
+        remaining = Math.max(0, Math.min(100, bucket.remaining_percent));
+    } else if (typeof bucket.used_percent === 'number' && Number.isFinite(bucket.used_percent)) {
+        remaining = Math.max(0, Math.min(100, 100 - bucket.used_percent));
+    }
+    if (remaining === null) return null;
+    let resetsAt = isoTime(bucket.reset_time ?? bucket.resets_at);
+    if (!resetsAt) {
+        const seconds = numberValue(bucket.reset_in_seconds);
+        if (seconds !== null && seconds > 0) resetsAt = new Date(now() + seconds * 1000).toISOString();
+    }
+    return { used_percent: 100 - remaining, remaining_percent: remaining, resets_at: resetsAt };
+}
+function geminiCredits(payload) {
+    const root = object(payload) && object(payload.command) ? payload.command.data : payload;
+    if (!object(root)) return null;
+    const direct = [root.credits, root.balance, root.g1_credits].find(value => typeof value === 'number' && Number.isFinite(value));
+    const sources = [root.credits, root.balance, root.g1_credits, root].filter(object);
+    let remaining = direct ?? null;
+    let source = root;
+    for (const candidate of sources) {
+        if (remaining !== null) break;
+        for (const key of ['remaining_credits', 'available_credits', 'credits_remaining', 'credit_balance', 'remaining_balance', 'available_balance', 'remaining_amount', 'remaining', 'available', 'balance', 'amount']) {
+            const value = numberValue(candidate[key]);
+            if (value !== null) { remaining = value; source = candidate; break; }
+        }
+        if (remaining === null) {
+            const total = numberValue(candidate.total_credits ?? candidate.monthly_credits ?? candidate.included_credits ?? candidate.allotment ?? candidate.limit ?? candidate.total);
+            const used = numberValue(candidate.used_credits ?? candidate.used);
+            if (total !== null && used !== null) { remaining = total - used; source = candidate; }
+        }
+    }
+    if (remaining === null) return null;
+    const currency = ['USD', 'CNY'].includes(source.currency) ? source.currency : ['USD', 'CNY'].includes(root.currency) ? root.currency : 'CREDITS';
+    const limit = { remaining_amount: Math.max(0, remaining), currency };
+    const total = numberValue(source.total_credits ?? source.monthly_credits ?? source.included_credits ?? source.allotment ?? source.limit ?? source.total);
+    if (total !== null && total > 0) limit.remaining_percent = Math.max(0, Math.min(100, remaining / total * 100));
+    const resetsAt = isoTime(source.reset_time ?? source.resets_at ?? source.refresh_time ?? source.renews_at ?? source.period_end ?? source.expires_at);
+    if (resetsAt) limit.resets_at = resetsAt;
+    const start = isoTime(source.window_starts_at ?? source.period_start ?? source.current_period_start);
+    if (start) limit.window_starts_at = start;
+    const url = [source.manage_url, source.activity_url, source.purchase_url, source.url, root.manage_url, root.activity_url, root.purchase_url, root.url]
+        .find(value => typeof value === 'string' && /^https:\/\/[^\s]+$/u.test(value)) || '';
+    return { limit, url };
+}
+const GEMINI_BUCKET_KEYS = { 'gemini-5h': 'five_hour', 'gemini-weekly': 'seven_day', 'gemini-7d': 'seven_day' };
+function geminiLimits(payload, now = Date.now) {
+    if (!object(payload)) return {};
+    const data = object(payload.command) && object(payload.command.data) ? payload.command.data : payload;
+    const limits = {};
+    for (const group of Array.isArray(data.groups) ? data.groups : []) {
+        if (!object(group) || !Array.isArray(group.buckets)) continue;
+        const geminiGroup = typeof group.name === 'string' && /\bgemini\b/i.test(group.name) && !/third[- ]party|\b3p\b/i.test(group.name);
+        for (const bucket of group.buckets) {
+            if (!object(bucket)) continue;
+            const id = typeof bucket.id === 'string' ? bucket.id.trim().toLowerCase() : '';
+            if (id.startsWith('3p-')) continue;
+            let key = GEMINI_BUCKET_KEYS[id];
+            if (!key && (geminiGroup || id.startsWith('gemini-'))) {
+                const win = typeof bucket.window === 'string' ? bucket.window.trim() : '';
+                if (/^5\s*h/i.test(win)) key = 'five_hour';
+                else if (/^(?:7\s*d|week)/i.test(win)) key = 'seven_day';
+            }
+            const limit = key && !limits[key] ? geminiBucketLimit(bucket, now) : null;
+            if (limit) limits[key] = limit;
+        }
+    }
+    const quota = object(data.quota) ? data.quota : object(payload.quota) ? payload.quota : null;
+    if (quota) {
+        for (const [id, key] of Object.entries(GEMINI_BUCKET_KEYS)) {
+            const limit = !limits[key] ? geminiBucketLimit(quota[id], now) : null;
+            if (limit) limits[key] = limit;
+        }
+    }
+    const credits = geminiCredits(payload);
+    if (credits) limits.balance = credits.limit;
+    return limits;
+}
 async function readCredential(file) {
     try { return parseCredential(await fs.readFile(file, 'utf8')); }
     catch (error) { throw error instanceof UsageError ? error : new UsageError('auth_missing'); }
@@ -306,7 +391,7 @@ function keychainStore(keychain) {
     return { read: () => readKeychain(keychain), write: (expectedRaw, data) => writeKeychain(keychain, expectedRaw, data) };
 }
 
-function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl = fetch, now = Date.now, keychain = process.platform === 'darwin' ? createKeychain(env) : null } = {}) {
+function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl = fetch, now = Date.now, keychain = process.platform === 'darwin' ? createKeychain(env) : null, optionsStore = { read: () => ({}) }, execFileImpl = execFile, platform = process.platform } = {}) {
     const sqliteContext = { env, cache: {} };
     const files = {
         claude: env.ULANZI_CLAUDE_CREDENTIALS || path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), '.credentials.json'),
@@ -829,9 +914,108 @@ function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl =
             return { accounts: [{ email: '', active: true, limits }], ...(link ? { url: link } : {}) };
         } catch (error) { return { error: error instanceof UsageError ? error.code : 'request_failed' }; }
     }
+    function agyCandidates() {
+        const configured = (env.ULANZI_AGY || '').trim();
+        if (configured) return [configured];
+        const list = [];
+        if (typeof env.PATH === 'string' && env.PATH.trim()) list.push(platform === 'win32' ? 'agy.exe' : 'agy');
+        if (platform === 'win32') {
+            list.push(path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'agy', 'bin', 'agy.exe'));
+            list.push(path.join(home, '.local', 'bin', 'agy.exe'));
+        } else {
+            list.push(path.join(home, '.local', 'bin', 'agy'));
+            list.push(path.join(home, '.gemini', 'antigravity-cli', 'bin', 'agy'));
+        }
+        return list;
+    }
+    function parseAgyJson(stdout) {
+        if (typeof stdout !== 'string') return null;
+        const trimmed = stdout.trim();
+        if (!trimmed) return null;
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (object(parsed)) return parsed;
+        } catch (_) {}
+        const lines = trimmed.split(/\r?\n/);
+        for (let i = lines.length - 1; i >= 0; i--) {
+            const line = lines[i].trim();
+            if (!line.startsWith('{')) continue;
+            try {
+                const parsed = JSON.parse(line);
+                if (object(parsed)) return parsed;
+            } catch (_) {}
+        }
+        return null;
+    }
+    function agyErrorCode(text, fallback = 'request_failed') {
+        if (typeof text !== 'string' || !text.trim()) return fallback;
+        if (/not logged in|login required|please (?:sign|log) in|no active account|api key/i.test(text)) return 'auth_missing';
+        if (/unauthenticated|unauthorized|token.*expired|re-?authenticate|\b401\b|\b403\b|permission_denied/i.test(text)) return 'auth_denied';
+        if (/rate[_ -]?limit|resource_exhausted|\b429\b|too many requests/i.test(text)) return 'rate_limited';
+        if (/timed? ?out|deadline_exceeded/i.test(text)) return 'timeout';
+        return fallback;
+    }
+    async function runAgy(args, proxy) {
+        const candidates = agyCandidates();
+        if (!candidates.length) throw new UsageError('auth_missing');
+        const fullArgs = proxy ? ['--no-server', ...args] : args;
+        const childEnv = { ...env, PATH: env.PATH || '', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+        if (proxy) {
+            childEnv.HTTP_PROXY = childEnv.HTTPS_PROXY = childEnv.http_proxy = childEnv.https_proxy = proxy.href;
+            childEnv.NO_PROXY = childEnv.no_proxy = '127.0.0.1,localhost,::1';
+        }
+        for (const executable of candidates) {
+            const result = await new Promise(resolve => {
+                execFileImpl(executable, fullArgs, { timeout: 20000, windowsHide: true, encoding: 'utf8', maxBuffer: 1 << 20, env: childEnv },
+                    (error, stdout = '', stderr = '') => resolve({ error, stdout, stderr }));
+            });
+            if (result.error && result.error.code === 'ENOENT') continue;
+            if (result.error && (result.error.killed || result.error.code === 'ETIMEDOUT')) throw new UsageError('timeout');
+            return result;
+        }
+        throw new UsageError('auth_missing');
+    }
+    async function gemini() {
+        try {
+            const proxy = normalizeProxy(optionsStore.read()?.proxy);
+            const usageRun = await runAgy(['usage', '--json'], proxy);
+            const parsed = parseAgyJson(usageRun.stdout);
+            if (!parsed) {
+                if (!usageRun.error && !usageRun.stdout.trim()) throw new UsageError('auth_missing');
+                throw new UsageError(agyErrorCode(usageRun.stdout + '\n' + usageRun.stderr, usageRun.error ? 'request_failed' : 'invalid_response'));
+            }
+            const status = typeof parsed.status === 'string' ? parsed.status.toUpperCase() : '';
+            if (status === 'ERROR' || (usageRun.error && status !== 'SUCCESS')) {
+                throw new UsageError(agyErrorCode((parsed.error || '') + '\n' + (parsed.response || '') + '\n' + usageRun.stderr, 'request_failed'));
+            }
+            const commandData = object(parsed.command) && object(parsed.command.data) ? parsed.command.data : null;
+            if (!Array.isArray(commandData?.groups) && !object(commandData?.quota) && !object(parsed.quota)) {
+                throw new UsageError(agyErrorCode(parsed.response || '', 'invalid_response'));
+            }
+            const limits = geminiLimits(parsed, now);
+            let url = geminiCredits(parsed)?.url || '';
+            const adminManaged = Array.isArray(commandData?.groups) && commandData.groups.some(group => object(group) && typeof group.description === 'string' && /managed by your administrator/i.test(group.description));
+            if (!limits.balance && !adminManaged) {
+                try {
+                    const creditsRun = await runAgy(['-p', '/credits', '--output-format', 'json', '--print-timeout', '15s'], proxy);
+                    const creditsParsed = parseAgyJson(creditsRun.stdout);
+                    const creditsStatus = typeof creditsParsed?.status === 'string' ? creditsParsed.status.toUpperCase() : '';
+                    if (creditsParsed && creditsStatus !== 'ERROR' && (!creditsRun.error || creditsStatus === 'SUCCESS')) {
+                        const credits = geminiCredits(creditsParsed);
+                        if (credits) {
+                            limits.balance = credits.limit;
+                            if (credits.url) url = credits.url;
+                        }
+                    }
+                } catch (_) { /* Baseline Gemini quotas stand without an overage credit pool. */ }
+            }
+            const email = typeof commandData?.email === 'string' ? commandData.email : typeof parsed.email === 'string' ? parsed.email : '';
+            return { accounts: [{ email, active: true, limits }], ...(url ? { url } : {}) };
+        } catch (error) { return { error: error instanceof UsageError ? error.code : 'request_failed' }; }
+    }
     return async () => {
-        const [claude, codex, go, balance, china, xai, kimi, rad] = await Promise.all([provider('claude'), provider('codex'), openCodeGo(), moonshot(), moonshot(true), grok(), kimiCode(), radius()]);
-        return { providers: { claude, codex, 'opencode-go': go, moonshot: balance, 'moonshot-cn': china, xai, 'kimi-code': kimi, radius: rad } };
+        const [claude, codex, geminiData, go, balance, china, xai, kimi, rad] = await Promise.all([provider('claude'), provider('codex'), gemini(), openCodeGo(), moonshot(), moonshot(true), grok(), kimiCode(), radius()]);
+        return { providers: { claude, codex, gemini: geminiData, 'opencode-go': go, moonshot: balance, 'moonshot-cn': china, xai, 'kimi-code': kimi, radius: rad } };
     };
 }
-module.exports = { createUsageClient, claudeLimits, claudeResets, codexLimits, codexResets, grokLimits, kimiCodeLimits, radiusLimits, writeCredential };
+module.exports = { createUsageClient, claudeLimits, claudeResets, codexLimits, codexResets, geminiLimits, geminiCredits, grokLimits, kimiCodeLimits, radiusLimits, writeCredential };

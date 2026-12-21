@@ -141,6 +141,7 @@ test('press opens provider defaults or an override, including while offline', ()
     const widget = new Widget('key');
     for (const [provider, expected] of Object.entries({
         claude: 'https://claude.ai/new#settings/usage', codex: 'https://chatgpt.com/#settings/Usage',
+        gemini: 'https://one.google.com/ai/activity',
         'opencode-go': 'https://opencode.ai/go', moonshot: 'https://platform.kimi.com/console/account',
         'moonshot-cn': 'https://platform.kimi.com/console/account', 'kimi-code': 'https://www.kimi.com/code/console', xai: 'https://grok.com/?_s=usage'
     })) {
@@ -557,5 +558,27 @@ test('Radius monthly keys label the calendar window and bar the period', async (
     assert.ok(shapes.some(shape => shape[0] === 'rect'));
     widget.handlePress();
     assert.deepEqual(opened, ['https://radius.earendil.com/organizations/org_1/billing']);
+    widget.destroy();
+});
+test('Gemini renders 5h/7d quotas, AI credit balances and Team plan n/a state', async () => {
+    const sanitized = sanitize({ providers: { gemini: { accounts: [{ active: true, limits: {
+        five_hour: { remaining_percent: 85, used_percent: 15, resets_at: '2099-01-01T00:00:00Z' },
+        seven_day: { remaining_percent: 100, used_percent: 0, resets_at: null },
+        balance: { remaining_amount: 850, currency: 'CREDITS', remaining_percent: 85 }
+    } }] } } });
+    assert.equal(sanitized.providers.gemini.accounts[0].limits.balance.currency, 'CREDITS');
+    const { Widget, texts } = runtime(async () => ({ ok: true, json: async () => ({ ...sanitized, fetchedAt: Date.now() }) }));
+    const widget = new Widget('gemini-key');
+    widget.updateSettings({ provider: 'gemini', limit: 'balance' });
+    await widget.source.pending;
+    assert.ok(texts.includes('BAL'));
+    assert.ok(texts.includes('850'));
+    assert.ok(texts.includes('CR'));
+    assert.deepEqual({ ...Widget.presentation({ amount: 25000, currency: 'CREDITS' }, false) }, { center: '25K', footer: 'CR', color: '#00c850' });
+    assert.equal(Widget.presentation({ amount: 850, currency: 'CREDITS', remaining: 20 }, false).color, '#e63c32');
+    assert.equal(Widget.presentation({ amount: 100, currency: 'CREDITS' }, false).color, '#f0be00');
+    assert.equal(Widget.presentation({ amount: 20, currency: 'CREDITS' }, false).color, '#e63c32');
+    assert.equal(Widget.selectUsage({ providers: { gemini: { accounts: [{ active: true, limits: {} }] } } }, { provider: 'gemini', limit: 'five_hour' }).error, 'No limit data');
+    assert.ok(fs.existsSync(path.join(root, 'resources/ai-usage/gemini.svg')));
     widget.destroy();
 });

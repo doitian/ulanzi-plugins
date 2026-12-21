@@ -22,7 +22,7 @@ function sanitize(data) {
                 remaining_percent: typeof value.remaining_percent === 'number' && Number.isFinite(value.remaining_percent) ? value.remaining_percent : null,
                 used_percent: typeof value.used_percent === 'number' && Number.isFinite(value.used_percent) ? value.used_percent : null,
                 remaining_amount: typeof value.remaining_amount === 'number' && Number.isFinite(value.remaining_amount) ? value.remaining_amount : null,
-                currency: ['USD', 'CNY'].includes(value.currency) ? value.currency : '',
+                currency: ['USD', 'CNY', 'CREDITS'].includes(value.currency) ? value.currency : '',
                 resets_at: typeof value.resets_at === 'string' ? value.resets_at : null,
                 ...(typeof value.window_starts_at === 'string' && Number.isFinite(Date.parse(value.window_starts_at)) ? { window_starts_at: value.window_starts_at } : {})
             };
@@ -30,7 +30,7 @@ function sanitize(data) {
         return result;
     }
     const providers = {};
-    for (const name of ['claude', 'codex', 'opencode-go', 'moonshot', 'moonshot-cn', 'xai', 'kimi-code', 'radius', 'aliyun']) {
+    for (const name of ['claude', 'codex', 'gemini', 'opencode-go', 'moonshot', 'moonshot-cn', 'xai', 'kimi-code', 'radius', 'aliyun']) {
         const provider = data.providers[name];
         if (!provider || typeof provider !== 'object') continue;
         providers[name] = Array.isArray(provider.accounts)
@@ -44,7 +44,7 @@ function sanitize(data) {
 }
 
 function createUsageRoute({ run, now = Date.now, optionsStore = { read: () => ({}) } } = {}) {
-    const runner = run || createUsageClient({ fetchImpl: createProxyFetch({ optionsStore }) });
+    const runner = run || createUsageClient({ fetchImpl: createProxyFetch({ optionsStore }), optionsStore });
     let cache = null;
     let pending = null;
     let lastAttempt = -Infinity;

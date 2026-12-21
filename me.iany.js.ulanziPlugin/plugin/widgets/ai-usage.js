@@ -7,6 +7,7 @@ const USAGE_URL = (window.ULANZI_BRIDGE_URL || 'http://127.0.0.1:18765') + '/usa
 const PROVIDER_URLS = {
     claude: 'https://claude.ai/new#settings/usage',
     codex: 'https://chatgpt.com/#settings/Usage',
+    gemini: 'https://one.google.com/ai/activity',
     'opencode-go': 'https://opencode.ai/go',
     moonshot: 'https://platform.kimi.com/console/account',
     'moonshot-cn': 'https://platform.kimi.com/console/account',
@@ -103,6 +104,13 @@ function resetText(reset) {
     return Math.floor(minutes / 1440) + 'd' + Math.floor(minutes % 1440 / 60) + 'h';
 }
 function balanceParts(amount, currency) {
+    if (currency === 'CREDITS') {
+        const credits = Math.round(Math.max(0, amount));
+        if (credits < 10000) return [String(credits), 'CR'];
+        for (const [divisor, suffix] of [[1e3, 'K'], [1e6, 'M'], [1e9, 'B'], [1e12, 'T']]) {
+            if (Math.floor(credits / divisor) < 1000 || suffix === 'T') return [Math.floor(credits / divisor) + suffix, 'CR'];
+        }
+    }
     const prefix = { USD: '$', CNY: '¥' }[currency] || (currency ? currency + ' ' : '');
     const cents = Math.round(Math.max(0, amount) * 100);
     if (cents < 100000) return [prefix + Math.floor(cents / 100), '.' + String(cents % 100).padStart(2, '0')];
@@ -123,8 +131,9 @@ function presentation(usage, stale) {
     const balance = typeof usage.amount === 'number';
     const parts = balance ? balanceParts(usage.amount, usage.currency) : [Math.round(usage.remaining) + '%', resetText(usage.reset)];
     if (balance && Number.isFinite(usage.reset)) parts[1] = resetText(usage.reset);
-    const thresholds = balance ? (usage.currency === 'CNY' ? [70, 36] : [12, 6]) : [60, 30];
-    const value = balance ? usage.amount : usage.remaining;
+    const creditPercent = balance && usage.currency === 'CREDITS' && typeof usage.remaining === 'number';
+    const thresholds = balance && !creditPercent ? (usage.currency === 'CNY' ? [70, 36] : usage.currency === 'CREDITS' ? [200, 50] : [12, 6]) : [60, 30];
+    const value = balance && !creditPercent ? usage.amount : usage.remaining;
     return { center: parts[0], footer: parts[1], color: stale ? COLORS.gray : value >= thresholds[0] ? COLORS.green : value >= thresholds[1] ? COLORS.yellow : COLORS.red };
 }
 // Windows measured in days; the reset gauge needs the full period to compare against.
@@ -281,7 +290,7 @@ AiUsageWidget.prototype.render = function () {
         const icon = new Image();
         this.icon = icon;
         icon.onload = () => { if (this.icon === icon) this.render(); };
-        icon.src = '../resources/ai-usage/' + ({ claude: 'claude', moonshot: 'moonshot', 'moonshot-cn': 'moonshot', 'kimi-code': 'moonshot', 'opencode-go': 'opencode-go', xai: 'xai', radius: 'radius', aliyun: 'aliyun' }[provider] || 'codex') + '.svg';
+        icon.src = '../resources/ai-usage/' + ({ claude: 'claude', gemini: 'gemini', moonshot: 'moonshot', 'moonshot-cn': 'moonshot', 'kimi-code': 'moonshot', 'opencode-go': 'opencode-go', xai: 'xai', radius: 'radius', aliyun: 'aliyun' }[provider] || 'codex') + '.svg';
     }
     if (this.icon && this.icon.complete && this.icon.naturalWidth) ctx.drawImage(this.icon, 100, 15, 29, 29);
     ctx.textAlign = 'left'; ctx.fillStyle = '#ffffff';

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { createUsageClient, claudeLimits, claudeResets, codexLimits, codexResets, grokLimits, kimiCodeLimits, radiusLimits } = require('../me.iany.js.ulanziPlugin/bridge/usage-providers.cjs');
+const { createUsageClient, claudeLimits, claudeResets, codexLimits, codexResets, geminiLimits, geminiCredits, grokLimits, kimiCodeLimits, radiusLimits } = require('../me.iany.js.ulanziPlugin/bridge/usage-providers.cjs');
 const time = 1900000000000;
 const jwt = claims => 'header.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.signature';
 const codexUsage = { rate_limit: {
@@ -870,4 +870,125 @@ test('Radius defers to a concurrent pi login and tolerates a missing membership'
     assert.deepEqual(result.providers.radius.accounts[0].limits, { balance: { remaining_amount: 5, currency: 'USD' } });
     const stored = JSON.parse(await fs.readFile(piFile, 'utf8'));
     assert.equal(stored.radius.access, 'newer-access');
+});
+test('Gemini parses Antigravity CLI 5h/7d buckets, untouched resets and AI credits', async t => {
+    const data = await setup(t);
+    const calls = [];
+    const usageEnvelope = {
+        status: 'SUCCESS',
+        email: 'dev@example.com',
+        command: {
+            name: 'usage',
+            data: {
+                groups: [
+                    {
+                        name: 'Gemini Models',
+                        buckets: [
+                            { id: 'gemini-5h', window: '5 hours', remaining_fraction: 0.85, reset_time: '2030-03-18T12:00:00Z' },
+                            { id: 'gemini-weekly', window: '7 days', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }
+                        ]
+                    },
+                    {
+                        name: 'Third-Party Models',
+                        buckets: [{ id: '3p-5h', window: '5 hours', remaining_fraction: 0.1, reset_time: '2030-03-18T12:00:00Z' }]
+                    }
+                ]
+            }
+        }
+    };
+    const creditsEnvelope = {
+        status: 'SUCCESS',
+        command: {
+            name: 'credits',
+            data: { available_credits: 850, monthly_credits: 1000, reset_time: '2030-04-01T00:00:00Z', activity_url: 'https://one.google.com/ai/activity' }
+        }
+    };
+    const execFileImpl = (exe, args, options, callback) => {
+        calls.push({ exe, args, env: options.env });
+        if (exe.endsWith(path.join('.local', 'bin', 'agy'))) {
+            if (args[0] === 'usage') return callback(null, 'banner\n' + JSON.stringify(usageEnvelope) + '\n', 'server log');
+            if (args.includes('/credits')) return callback(null, JSON.stringify(creditsEnvelope), '');
+        }
+        const missing = new Error('not found');
+        missing.code = 'ENOENT';
+        callback(missing, '', '');
+    };
+    const result = await createUsageClient({ ...data.options, platform: 'darwin', execFileImpl,
+        fetchImpl: async url => json(url.includes('anthropic') ? claudeUsage : codexUsage) })();
+    const gemini = result.providers.gemini;
+    assert.equal(gemini.url, 'https://one.google.com/ai/activity');
+    assert.equal(gemini.accounts[0].email, 'dev@example.com');
+    assert.equal(gemini.accounts[0].limits.five_hour.remaining_percent, 85);
+    assert.equal(gemini.accounts[0].limits.five_hour.resets_at, '2030-03-18T12:00:00.000Z');
+    assert.equal(gemini.accounts[0].limits.seven_day.remaining_percent, 100);
+    assert.equal(gemini.accounts[0].limits.seven_day.resets_at, null);
+    assert.deepEqual(gemini.accounts[0].limits.balance, {
+        remaining_amount: 850, currency: 'CREDITS', remaining_percent: 85, resets_at: '2030-04-01T00:00:00.000Z'
+    });
+    assert.equal(gemini.accounts[0].limits['3p-5h'], undefined);
+    assert.equal(calls[0].env.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
+    assert.deepEqual(geminiLimits({ quota: { 'gemini-weekly': { remaining_fraction: 0.4, reset_in_seconds: 600 } } }, () => time), {
+        seven_day: { used_percent: 60, remaining_percent: 40, resets_at: new Date(time + 600000).toISOString() }
+    });
+    assert.deepEqual(geminiCredits({ total: 1000, used: 250 }), {
+        limit: { remaining_amount: 750, currency: 'CREDITS', remaining_percent: 75 }, url: ''
+    });
+});
+test('Gemini skips credits on Workspace Team plans and honors proxy and error states', async t => {
+    const data = await setup(t);
+    let calls = [];
+    const teamUsage = {
+        status: 'SUCCESS',
+        command: {
+            name: 'usage',
+            data: {
+                groups: [{
+                    name: 'Gemini Models',
+                    description: 'Your Gemini usage draws from your quota, with optional pay-as-you-go overages managed by your administrator.',
+                    buckets: []
+                }]
+            }
+        }
+    };
+    let storedProxy = { proxy: 'http://127.0.0.1:7890' };
+    const optionsStore = { read: () => storedProxy };
+    const teamResult = await createUsageClient({
+        ...data.options, platform: 'win32', optionsStore,
+        env: { ...data.options.env, LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' },
+        execFileImpl: (exe, args, options, callback) => {
+            calls.push({ exe, args, env: options.env });
+            callback(null, JSON.stringify(teamUsage), '');
+        },
+        fetchImpl: async url => json(url.includes('anthropic') ? claudeUsage : codexUsage)
+    })();
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].exe.endsWith('agy.exe'));
+    assert.deepEqual(calls[0].args, ['--no-server', 'usage', '--json']);
+    assert.equal(calls[0].env.HTTPS_PROXY, 'http://127.0.0.1:7890/');
+    assert.equal(calls[0].env.NO_PROXY, '127.0.0.1,localhost,::1');
+    assert.deepEqual(teamResult.providers.gemini, { accounts: [{ email: '', active: true, limits: {} }] });
+
+    calls = [];
+    storedProxy = { proxy: 'socks5://127.0.0.1:1080' };
+    const badProxy = await createUsageClient({
+        ...data.options, optionsStore,
+        execFileImpl: (exe, args, options, callback) => { calls.push(args); callback(null, '{}', ''); },
+        fetchImpl: async url => json(url.includes('anthropic') ? claudeUsage : codexUsage)
+    })();
+    assert.equal(badProxy.providers.gemini.error, 'request_failed');
+    assert.equal(calls.length, 0);
+
+    for (const [stdout, err, expected] of [
+        ['', null, 'auth_missing'],
+        [JSON.stringify({ status: 'ERROR', error: 'UNAUTHENTICATED (code 401)' }), new Error('exit 1'), 'auth_denied'],
+        [JSON.stringify({ status: 'ERROR', error: 'RESOURCE_EXHAUSTED 429' }), new Error('exit 1'), 'rate_limited'],
+        ['', Object.assign(new Error('killed'), { killed: true }), 'timeout']
+    ]) {
+        const res = await createUsageClient({
+            ...data.options, env: { ...data.options.env, ULANZI_AGY: '/opt/agy' },
+            execFileImpl: (exe, args, options, callback) => callback(err, stdout, ''),
+            fetchImpl: async url => json(url.includes('anthropic') ? claudeUsage : codexUsage)
+        })();
+        assert.equal(res.providers.gemini.error, expected);
+    }
 });

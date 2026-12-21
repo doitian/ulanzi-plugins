@@ -35,7 +35,7 @@ root to install the collection.
 
 ### AI Usage
 
-Shows Claude, Codex, xAI (Grok), Kimi Code, or Pi Radius **remaining** usage percentage, Moonshot account balance, or an Aliyun savings plan's remaining balance.
+Shows Claude, Codex, Gemini, xAI (Grok), Kimi Code, or Pi Radius **remaining** usage percentage, Moonshot or Google One AI credit balance, or an Aliyun savings plan's remaining balance.
 Matches the reference layout: label at top left, provider icon at top right,
 large value in the center, and reset duration or balance decimals at the bottom. Add separate keys for the 5-hour and 7-day windows.
 Claude and Codex 7-day keys also show one pip per banked limit reset below the percentage
@@ -52,7 +52,7 @@ HTTP server for all widgets and renders their icons using Canvas. The property
 inspectors remain HTML.
 
 1. Install Node.js 18+ and sign in with your provider's CLI (`codex login`,
-   `grok login`, `/login` inside Claude Code or Kimi CLI, or `/login radius` inside pi). The helper uses the active CLI account only.
+   `agy login`, `grok login`, `/login` inside Claude Code or Kimi CLI, or `/login radius` inside pi). The helper uses the active CLI account only.
 2. Run `mise run install` (Windows or macOS), then restart Ulanzi Studio. The host
    starts the plugin and its shared server automatically. Installation removes the
    old Windows Startup shortcut and stops the legacy standalone server. No sign-in
@@ -86,6 +86,7 @@ Presses work even when usage is offline and also request a forced usage refresh.
 | --- | --- |
 | Claude | `https://claude.ai/new#settings/usage` |
 | Codex | `https://chatgpt.com/#settings/Usage` |
+| Gemini | `https://one.google.com/ai/activity` |
 | OpenCode Go | `https://opencode.ai/go` |
 | Kimi Code | `https://www.kimi.com/code/console` |
 | Radius | The organization's billing page on `https://radius.earendil.com/` |
@@ -97,6 +98,19 @@ Percentage colors match the reference: green at 60% or more, yellow from 30%,
 and red below 30%; missing data is gray. Errors display a red code. Retained
 stale readings are gray with a small stale marker. Reset durations use `1h2m`,
 `3d4h`, `<1m`, or `now`.
+
+For **Gemini**, select **5 hours**, **7 days**, or **Balance**. The helper runs
+the Antigravity CLI (`agy usage --json` for `gemini-5h` and `gemini-weekly`, plus
+`agy -p /credits --output-format json` for personal Google One AI credits) using
+`agy` on `PATH` or the standard installer location (`~/.local/bin/agy` on
+macOS/Linux, `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows; set `ULANZI_AGY` to
+override the executable path). When the shared **HTTP proxy** option is set, the
+helper runs `agy --no-server` with `HTTP_PROXY`/`HTTPS_PROXY` pointed at that
+proxy. Only **personal Google Accounts** (Free, Google AI Plus, Google AI Pro,
+Google AI Ultra) expose numeric 5-hour/weekly quota buckets and `/credits`
+balances; Google Workspace **Team Standard / Team Premium** and **Workspace
+Pay-As-You-Go** accounts return no numeric buckets from `agy`, so the key shows
+`n/a` (`No limit data`).
 
 For **xAI (Grok)**, select **Weekly**. Credentials come from `grok login` in
 `~/.grok/auth.json` (`GROK_HOME` is respected). Set `ULANZI_GROK_CREDENTIALS`
