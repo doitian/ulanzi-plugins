@@ -106,11 +106,10 @@ the Antigravity CLI (`agy usage --json` for `gemini-5h` and `gemini-weekly`, plu
 macOS/Linux, `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows; set `ULANZI_AGY` to
 override the executable path). When the shared **HTTP proxy** option is set, the
 helper runs `agy --no-server` with `HTTP_PROXY`/`HTTPS_PROXY` pointed at that
-proxy. Only **personal Google Accounts** (Free, Google AI Plus, Google AI Pro,
-Google AI Ultra) expose numeric 5-hour/weekly quota buckets and `/credits`
-balances; Google Workspace **Team Standard / Team Premium** and **Workspace
-Pay-As-You-Go** accounts return no numeric buckets from `agy`, so the key shows
-`n/a` (`No limit data`).
+proxy. **5 hours** and **7 days** show the numeric quota buckets returned by
+`agy usage --json`, while **Balance** shows Google One AI credits on personal
+Google Accounts (administrator-managed Workspace plans skip `/credits` and show
+`n/a` for unavailable windows).
 
 For **xAI (Grok)**, select **Weekly**. Credentials come from `grok login` in
 `~/.grok/auth.json` (`GROK_HOME` is respected). Set `ULANZI_GROK_CREDENTIALS`

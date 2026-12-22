@@ -994,7 +994,7 @@ function createUsageClient({ env = process.env, home = os.homedir(), fetchImpl =
             }
             const limits = geminiLimits(parsed, now);
             let url = geminiCredits(parsed)?.url || '';
-            const adminManaged = Array.isArray(commandData?.groups) && commandData.groups.some(group => object(group) && typeof group.description === 'string' && /managed by your administrator/i.test(group.description));
+            const adminManaged = Array.isArray(commandData?.groups) && commandData.groups.some(group => object(group) && typeof group.description === 'string' && /\byour administrator\b/i.test(group.description));
             if (!limits.balance && !adminManaged) {
                 try {
                     const creditsRun = await runAgy(['-p', '/credits', '--output-format', 'json', '--print-timeout', '15s'], proxy);

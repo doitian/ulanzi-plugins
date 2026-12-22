@@ -969,6 +969,42 @@ test('Gemini skips credits on Workspace Team plans and honors proxy and error st
     assert.deepEqual(teamResult.providers.gemini, { accounts: [{ email: '', active: true, limits: {} }] });
 
     calls = [];
+    const workspaceWithBuckets = {
+        status: 'SUCCESS',
+        command: {
+            name: 'usage',
+            data: {
+                groups: [
+                    {
+                        name: 'Gemini Models',
+                        buckets: [
+                            { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.9475, reset_time: '2030-03-25T00:00:00Z' },
+                            { id: 'gemini-5h', window: '5h', remaining_fraction: 0.955, reset_time: '2030-03-18T12:00:00Z' }
+                        ]
+                    },
+                    {
+                        name: 'Third-Party Models',
+                        description: 'Not included in base quota. Usage is billed pay-as-you-go. Contact your administrator for access.',
+                        buckets: []
+                    }
+                ]
+            }
+        }
+    };
+    const workspaceResult = await createUsageClient({
+        ...data.options, env: { ...data.options.env, ULANZI_AGY: '/opt/agy' },
+        execFileImpl: (exe, args, options, callback) => {
+            calls.push(args);
+            callback(null, JSON.stringify(workspaceWithBuckets), '');
+        },
+        fetchImpl: async url => json(url.includes('anthropic') ? claudeUsage : codexUsage)
+    })();
+    assert.equal(calls.length, 1);
+    assert.equal(workspaceResult.providers.gemini.accounts[0].limits.five_hour.remaining_percent, 95.5);
+    assert.equal(workspaceResult.providers.gemini.accounts[0].limits.seven_day.remaining_percent, 94.75);
+    assert.equal(workspaceResult.providers.gemini.accounts[0].limits.balance, undefined);
+
+    calls = [];
     storedProxy = { proxy: 'socks5://127.0.0.1:1080' };
     const badProxy = await createUsageClient({
         ...data.options, optionsStore,
