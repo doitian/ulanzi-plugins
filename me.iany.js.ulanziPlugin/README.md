@@ -293,7 +293,7 @@ Open the Agent Status property inspector to configure:
 
 | Field | Description | Default |
 | --- | --- | --- |
-| **Agent** | Which agent to show, or **All agents** to sum every provider | All agents |
+| **Agent** | Which agent to show (Claude, Codex, OpenCode, Grok, pi, Antigravity `agy`, or Oh My Pi `omp`), or **All agents** to sum every provider | All agents |
 | **Label** | Overrides the name shown at the top left | _empty_ |
 | **Press URL** | URL opened on key press; blank only refreshes the counts | _empty_ |
 

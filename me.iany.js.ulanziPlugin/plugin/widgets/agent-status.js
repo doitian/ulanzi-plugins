@@ -13,8 +13,8 @@ const ICON_SIZE = 48;
 const ICON_GAP = 10;
 const GRAY = '#a0a0a0';
 const RED = '#e63c32';
-const AGENTS = { all: 'AGENTS', claude: 'CLAUDE', codex: 'CODEX', opencode: 'OPENCODE', grok: 'GROK', pi: 'PI' };
-const ICONS = { all: 'all', claude: 'claude', codex: 'codex', opencode: 'opencode', grok: 'grok', pi: 'pi' };
+const AGENTS = { all: 'AGENTS', claude: 'CLAUDE', codex: 'CODEX', opencode: 'OPENCODE', grok: 'GROK', pi: 'PI', agy: 'AGY', omp: 'OMP' };
+const ICONS = { all: 'all', claude: 'claude', codex: 'codex', opencode: 'opencode', grok: 'grok', pi: 'pi', agy: 'agy', omp: 'omp' };
 
 function sourceFor(url) {
     if (sources.has(url)) return sources.get(url);

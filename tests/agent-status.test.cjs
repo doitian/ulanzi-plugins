@@ -142,6 +142,22 @@ test('keys share one poll, show the selected agent, retain counts when the helpe
     assert.equal(timers.size, 0);
 });
 
+test('every inspector agent has its own label and icon', async () => {
+    const html = fs.readFileSync(path.join(root, 'property-inspector/agent-status/inspector.html'), 'utf8');
+    const agents = [...html.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]);
+    assert.ok(agents.includes('agy') && agents.includes('omp'));
+    const { Widget, texts } = runtime();
+    for (const agent of agents) {
+        const widget = new Widget(agent);
+        widget.updateSettings({ agent });
+        await widget.source.pending;
+        assert.ok(texts.includes(agent === 'all' ? 'AGENTS' : agent.toUpperCase()));
+        assert.equal(widget.icon.src, `../resources/agent-status/${agent}.svg`);
+        assert.ok(fs.existsSync(path.join(root, 'resources/agent-status', `${agent}.svg`)));
+        widget.destroy();
+    }
+});
+
 test('reports agent-berth failures before any reading arrives', async () => {
     const { Widget, texts } = runtime(async () => ({ ok: true, json: async () => ({ providers: {}, fetchedAt: null, error: 'agent_berth_missing' }) }));
     const widget = new Widget('one');
